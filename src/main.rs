@@ -74,7 +74,10 @@ fn resp_decode(input: String) -> Option<Command> {
 
     for _ in 0..array_size {
         let len = input.next().unwrap().parse().unwrap();
+        println!("len: {len:#?}");
         let item = input.next().unwrap();
+        println!("item: {item:#?}");
+
         array.push((len, item));
     }
 
