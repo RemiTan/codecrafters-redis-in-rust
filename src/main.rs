@@ -26,35 +26,34 @@ fn main() {
 }
 
 fn handle_connection(mut stream: TcpStream) {
-    let mut buf_reader = BufReader::new(&stream);
-    println!("buf_reader: {buf_reader:#?}");
+    let mut request = vec![];
+    let len = stream.read(&mut request);
 
-    let mut request = String::new();
-    buf_reader.read_to_string(&mut request);
     println!("request: {request:#?}");
+    println!("len: {len:#?}");
 
     let mut response = "";
 
-    for line in buf_reader.lines() {
-        println!("line: {line:#?}");
-
-        let line = line.unwrap();
-
-        response = match line.as_str() {
-            "PING" => {
-                println!("matched");
-                "+PONG\r\n"
-            }
-            _ => {
-                println!("unmatched");
-                ""
-            }
-        };
-
-        if !response.is_empty() {
-            break;
-        }
-    }
+    // for line in buf_reader.lines() {
+    //     println!("line: {line:#?}");
+    //
+    //     let line = line.unwrap();
+    //
+    //     response = match line.as_str() {
+    //         "PING" => {
+    //             println!("matched");
+    //             "+PONG\r\n"
+    //         }
+    //         _ => {
+    //             println!("unmatched");
+    //             ""
+    //         }
+    //     };
+    //
+    //     if !response.is_empty() {
+    //         break;
+    //     }
+    // }
 
     println!("response: {response:#?}");
     stream.write_all(response.as_bytes()).unwrap();
