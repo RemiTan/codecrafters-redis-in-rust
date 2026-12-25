@@ -36,7 +36,7 @@ fn handle_connection(mut stream: TcpStream) {
     let message = String::from_utf8_lossy(received_bytes);
 
     let response = match message {
-        Cow::Borrowed("PING") => {
+        Cow::Borrowed("*1\r\n$4\r\nPING\r\n") => {
             println!("matched");
             "+PONG\r\n"
         }
