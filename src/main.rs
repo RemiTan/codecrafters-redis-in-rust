@@ -34,11 +34,13 @@ fn handle_connection(mut stream: TcpStream) {
     for line in buf_reader.lines() {
         println!("line: {line:#?}");
         let line = line.unwrap();
+
         response = match line.as_str() {
             "PING" => "+PONG\r\n",
             _ => "unknown command",
         };
     }
 
+    println!("response: {response:#?}");
     stream.write_all(response.as_bytes()).unwrap();
 }
