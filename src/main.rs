@@ -43,9 +43,13 @@ fn handle_connection(mut stream: TcpStream) {
             }
             _ => {
                 println!("unmatched");
-                "unknown command"
+                ""
             }
         };
+
+        if !response.is_empty() {
+            break;
+        }
     }
 
     println!("response: {response:#?}");
