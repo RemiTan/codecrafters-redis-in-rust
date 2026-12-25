@@ -6,6 +6,8 @@ use std::{
     thread,
 };
 
+use crate::Command::PING;
+
 fn main() {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     println!("Logs from your program will appear here!");
@@ -37,6 +39,8 @@ fn handle_connection(mut stream: TcpStream) {
         let received_bytes = &buf[..bytes_read].to_vec();
         let message = String::from_utf8_lossy(received_bytes);
 
+        let command = resp_decode(message.to_string());
+
         let response = match message {
             Cow::Borrowed("*1\r\n$4\r\nPING\r\n") => {
                 println!("matched");
@@ -52,4 +56,19 @@ fn handle_connection(mut stream: TcpStream) {
         println!("response: {response:#?}");
         stream.write_all(response.as_bytes()).unwrap();
     }
+}
+
+enum Command {
+    PING,
+    ECHO(String),
+}
+
+fn resp_decode(input: String) -> Command {
+    let mut input = input.split("\r\n");
+
+    let len: usize = input.next().unwrap().replace("*", "").parse().unwrap();
+
+    println!("len: {len:#?}");
+
+    PING
 }
