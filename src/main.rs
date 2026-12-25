@@ -28,25 +28,17 @@ fn main() {
 fn handle_connection(mut stream: TcpStream) {
     let buf_reader = BufReader::new(&stream);
     println!("buf_reader: {buf_reader:#?}");
+
+    let mut response = "";
+
     for line in buf_reader.lines() {
         println!("line: {line:#?}");
+        let line = line.unwrap();
+        response = match line.as_str() {
+            "PING" => "+PONG\r\n",
+            _ => "unknown command",
+        };
     }
-    let request_line = String::new();
-
-    println!("request_line: {request_line}");
-
-    let mut args = request_line.split(" ");
-
-    let (Some(_), Some(_), Some(command), None) =
-        (args.next(), args.next(), args.next(), args.next())
-    else {
-        panic!("test")
-    };
-
-    let response = match command {
-        "PING" => "+PONG\r\n",
-        _ => "unknown command",
-    };
 
     stream.write_all(response.as_bytes()).unwrap();
 }
