@@ -3,7 +3,6 @@ use std::{
     borrow::Cow,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    sync::mpsc,
     thread,
 };
 
@@ -12,7 +11,6 @@ fn main() {
     println!("Logs from your program will appear here!");
 
     let listener = TcpListener::bind("127.0.0.1:6379").unwrap();
-    // let (sender, receiver) = mpsc::channel();
 
     for stream in listener.incoming() {
         match stream {
@@ -35,11 +33,8 @@ fn handle_connection(mut stream: TcpStream) {
         if bytes_read == 0 {
             break;
         }
-        println!("received {} bytes", bytes_read);
-        println!("data: {:?}", &buf[..bytes_read]);
 
         let received_bytes = &buf[..bytes_read].to_vec();
-
         let message = String::from_utf8_lossy(received_bytes);
 
         let response = match message {
