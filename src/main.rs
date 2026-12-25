@@ -28,25 +28,32 @@ fn main() {
 
 fn handle_connection(mut stream: TcpStream) {
     let mut buf = [0; 1024];
-    let bytes_read = stream.read(&mut buf).expect("Failed to read");
-    println!("received {} bytes", bytes_read);
-    println!("data: {:?}", &buf[..bytes_read]);
+    loop {
+        let bytes_read = stream.read(&mut buf).expect("Failed to read");
 
-    let received_bytes = &buf[..bytes_read].to_vec();
-    let message = String::from_utf8_lossy(received_bytes);
-
-    let response = match message {
-        Cow::Borrowed("*1\r\n$4\r\nPING\r\n") => {
-            println!("matched");
-            "+PONG\r\n"
+        if bytes_read == 0 {
+            break;
         }
-        _ => {
-            println!("unmatched");
-            ""
-        }
-    };
+        println!("received {} bytes", bytes_read);
+        println!("data: {:?}", &buf[..bytes_read]);
 
-    println!("message: {message:#?}");
-    println!("response: {response:#?}");
-    stream.write_all(response.as_bytes()).unwrap();
+        let received_bytes = &buf[..bytes_read].to_vec();
+
+        let message = String::from_utf8_lossy(received_bytes);
+
+        let response = match message {
+            Cow::Borrowed("*1\r\n$4\r\nPING\r\n") => {
+                println!("matched");
+                "+PONG\r\n"
+            }
+            _ => {
+                println!("unmatched");
+                ""
+            }
+        };
+
+        println!("message: {message:#?}");
+        println!("response: {response:#?}");
+        stream.write_all(response.as_bytes()).unwrap();
+    }
 }
