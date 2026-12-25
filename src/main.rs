@@ -30,9 +30,8 @@ fn handle_connection(mut stream: TcpStream) {
     println!("buf_reader: {buf_reader:#?}");
 
     let mut request = String::new();
-    let len = buf_reader.read_to_string(&mut request);
+    buf_reader.read_to_string(&mut request);
     println!("request: {request:#?}");
-    println!("len: {len:#?}");
 
     let mut response = "";
 
