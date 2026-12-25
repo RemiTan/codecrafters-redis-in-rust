@@ -6,7 +6,7 @@ use std::{
     thread,
 };
 
-use crate::Command::PING;
+use crate::Command::Ping;
 
 fn main() {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
@@ -39,16 +39,13 @@ fn handle_connection(mut stream: TcpStream) {
         let received_bytes = &buf[..bytes_read].to_vec();
         let message = String::from_utf8_lossy(received_bytes);
 
-        let command = resp_decode(message.to_string());
+        let command = resp_decode(message.to_string()).expect("Error: while decoding");
 
-        let response = match message {
-            Cow::Borrowed("*1\r\n$4\r\nPING\r\n") => {
-                println!("matched");
-                "+PONG\r\n"
-            }
-            _ => {
-                println!("unmatched");
-                ""
+        let response: String = match command {
+            Command::Ping => "+PONG\r\n".to_string(),
+            Command::Echo(message) => {
+                let len = message.len();
+                format!("${len}\r\n{message}\r\n")
             }
         };
 
@@ -59,16 +56,37 @@ fn handle_connection(mut stream: TcpStream) {
 }
 
 enum Command {
-    PING,
-    ECHO(String),
+    Ping,
+    Echo(String),
 }
 
-fn resp_decode(input: String) -> Command {
+fn resp_decode(input: String) -> Option<Command> {
     let mut input = input.split("\r\n");
 
-    let len: usize = input.next().unwrap().replace("*", "").parse().unwrap();
+    let array_size: usize = input.next().unwrap().replace("*", "").parse().unwrap();
+    println!("array_size: {array_size:#?}");
 
-    println!("len: {len:#?}");
+    if array_size == 0 {
+        panic!("empty array");
+    }
 
-    PING
+    let mut array: Vec<(usize, &str)> = Vec::new();
+
+    for _ in 0..array_size {
+        let len = input.next().unwrap().parse().unwrap();
+        let item = input.next().unwrap();
+        array.push((len, item));
+    }
+
+    let (_, raw_command) = array[0];
+
+    let command = match raw_command {
+        "ECHO" => {
+            let (_, message) = array[1];
+            Command::Echo(message.to_string())
+        }
+        "PING" => Command::Ping,
+        _ => return None,
+    };
+    Some(command)
 }
