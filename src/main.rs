@@ -18,7 +18,7 @@ fn main() {
         match stream {
             Ok(_stream) => {
                 println!("accepted new connection");
-                thread::spawn(|| handle_connection(_stream));
+                handle_connection(_stream);
             }
             Err(e) => {
                 println!("error: {}", e);
