@@ -35,7 +35,7 @@ fn handle_connection(mut stream: TcpStream) {
     let received_bytes = &buf[..bytes_read].to_vec();
     let message = String::from_utf8_lossy(received_bytes);
 
-    println!("message: {}", bytes_read);
+    println!("message: {}", message);
     // for line in buf_reader.lines() {
     //     println!("line: {line:#?}");
     //
