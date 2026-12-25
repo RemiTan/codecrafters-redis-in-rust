@@ -1,5 +1,6 @@
 #![allow(unused_imports)]
 use std::{
+    borrow::Cow,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
 };
@@ -26,7 +27,6 @@ fn main() {
 }
 
 fn handle_connection(mut stream: TcpStream) {
-    let mut response = "";
     let mut buf = [0; 1024];
     let bytes_read = stream.read(&mut buf).expect("Failed to read");
     println!("received {} bytes", bytes_read);
@@ -35,27 +35,16 @@ fn handle_connection(mut stream: TcpStream) {
     let received_bytes = &buf[..bytes_read].to_vec();
     let message = String::from_utf8_lossy(received_bytes);
 
-    println!("message: {}", message);
-    // for line in buf_reader.lines() {
-    //     println!("line: {line:#?}");
-    //
-    //     let line = line.unwrap();
-    //
-    //     response = match line.as_str() {
-    //         "PING" => {
-    //             println!("matched");
-    //             "+PONG\r\n"
-    //         }
-    //         _ => {
-    //             println!("unmatched");
-    //             ""
-    //         }
-    //     };
-    //
-    //     if !response.is_empty() {
-    //         break;
-    //     }
-    // }
+    let response = match message {
+        Cow::Borrowed("PING") => {
+            println!("matched");
+            "+PONG\r\n"
+        }
+        _ => {
+            println!("unmatched");
+            ""
+        }
+    };
 
     println!("response: {response:#?}");
     stream.write_all(response.as_bytes()).unwrap();
