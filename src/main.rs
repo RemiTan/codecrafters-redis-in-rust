@@ -46,6 +46,7 @@ fn handle_connection(mut stream: TcpStream) {
         }
     };
 
+    println!("message: {message:#?}");
     println!("response: {response:#?}");
     stream.write_all(response.as_bytes()).unwrap();
 }
