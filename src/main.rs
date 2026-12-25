@@ -28,9 +28,14 @@ fn main() {
 fn handle_connection(mut stream: TcpStream) {
     let mut response = "";
     let mut buf = [0; 1024];
-    let n = stream.read(&mut buf).expect("Failed to read");
-    println!("received {} bytes", n);
-    println!("data: {:?}", &buf[..n]);
+    let bytes_read = stream.read(&mut buf).expect("Failed to read");
+    println!("received {} bytes", bytes_read);
+    println!("data: {:?}", &buf[..bytes_read]);
+
+    let received_bytes = &buf[..bytes_read].to_vec();
+    let message = String::from_utf8_lossy(received_bytes);
+
+    println!("message: {}", bytes_read);
     // for line in buf_reader.lines() {
     //     println!("line: {line:#?}");
     //
