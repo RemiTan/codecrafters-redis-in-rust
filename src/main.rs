@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 use std::{
-    io::{BufReader, prelude::*},
+    io::{Read, Write},
     net::{TcpListener, TcpStream},
 };
 
@@ -26,14 +26,11 @@ fn main() {
 }
 
 fn handle_connection(mut stream: TcpStream) {
-    let mut request = vec![];
-    let len = stream.read(&mut request);
-
-    println!("request: {request:#?}");
-    println!("len: {len:#?}");
-
     let mut response = "";
-
+    let mut buf = [0; 1024];
+    let n = stream.read(&mut buf).expect("Failed to read");
+    println!("received {} bytes", n);
+    println!("data: {:?}", &buf[..n]);
     // for line in buf_reader.lines() {
     //     println!("line: {line:#?}");
     //
