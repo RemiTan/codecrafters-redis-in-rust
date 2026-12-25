@@ -73,7 +73,7 @@ fn resp_decode(input: String) -> Option<Command> {
     let mut array: Vec<(usize, &str)> = Vec::new();
 
     for _ in 0..array_size {
-        let len = input.next().unwrap().parse().unwrap();
+        let len = input.next().unwrap().replace("$", "").parse().unwrap();
         println!("len: {len:#?}");
         let item = input.next().unwrap();
         println!("item: {item:#?}");
