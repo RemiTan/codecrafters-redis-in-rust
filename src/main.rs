@@ -35,9 +35,16 @@ fn handle_connection(mut stream: TcpStream) {
         println!("line: {line:#?}");
 
         let line = line.unwrap();
+
         response = match line.as_str() {
-            "PING" => "+PONG\r\n",
-            _ => "unknown command",
+            "PING" => {
+                println!("matched");
+                "+PONG\r\n"
+            }
+            _ => {
+                println!("unmatched");
+                "unknown command"
+            }
         };
     }
 
