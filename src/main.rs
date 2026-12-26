@@ -1,8 +1,10 @@
 #![allow(unused_imports)]
 use std::{
     borrow::Cow,
+    collections::HashMap,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
+    sync::{Arc, Mutex},
     thread,
 };
 
@@ -13,13 +15,14 @@ fn main() {
     println!("Logs from your program will appear here!");
 
     let listener = TcpListener::bind("127.0.0.1:6379").unwrap();
-    // let store = Arc
+    let store = Arc::new(Mutex::new(HashMap::<String, String>::new()));
 
     for stream in listener.incoming() {
+        let store_clone = Arc::clone(&store);
         match stream {
             Ok(_stream) => {
                 println!("accepted new connection");
-                thread::spawn(|| handle_connection(_stream));
+                thread::spawn(|| handle_connection(_stream, store_clone));
             }
             Err(e) => {
                 println!("error: {}", e);
@@ -28,7 +31,7 @@ fn main() {
     }
 }
 
-fn handle_connection(mut stream: TcpStream) {
+fn handle_connection(mut stream: TcpStream, store: Arc<Mutex<HashMap<String, String>>>) {
     let mut buf = [0; 1024];
     loop {
         let bytes_read = stream.read(&mut buf).expect("Failed to read");
@@ -43,8 +46,17 @@ fn handle_connection(mut stream: TcpStream) {
 
         let response: String = match command {
             Command::Ping => "+PONG\r\n".to_string(),
-            Command::Get(key) => format!("+get operation {key}").to_string(),
-            Command::Set(key, value) => format!("+set operation {key}, {value}").to_string(),
+            Command::Get(key) => match store.lock().unwrap().get(&key) {
+                Some(v) => {
+                    let len = v.len();
+                    format!("${len}\r\n{v}\r\n")
+                }
+                None => "$-1\r\n".to_string(),
+            },
+            Command::Set(key, value) => {
+                store.lock().unwrap().insert(key, value);
+                "+OK\r\n".to_string()
+            }
             Command::Echo(message) => {
                 let len = message.len();
                 format!("${len}\r\n{message}\r\n")
