@@ -1,6 +1,7 @@
 #![allow(unused_imports)]
 use std::{
     collections::HashMap,
+    fmt,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex},
@@ -104,49 +105,80 @@ enum Command {
     Get(String),
 }
 
-fn resp_decode(input: &str) -> Option<Command> {
+#[derive(Debug)]
+enum DecodeError {
+    InvalidFormat,
+    InvalidArrayLength,
+    InvalidArgument,
+    UnknownOrInvalidCommand,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidFormat => write!(f, "Invalid RESP format"),
+            Self::InvalidArrayLength => write!(f, "Invalid array length"),
+            Self::InvalidArgument => write!(f, "Invalid command argument"),
+            Self::UnknownOrInvalidCommand => write!(f, "Unknown or invalid command"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+fn resp_decode(input: &str) -> Result<Command, DecodeError> {
     let mut input = input.split("\r\n");
 
-    let array_size: usize = input.next().unwrap().replace("*", "").parse().unwrap();
-    println!("array_size: {array_size:#?}");
+    let array_size: usize = input
+        .next()
+        .ok_or(DecodeError::InvalidFormat)?
+        .strip_prefix('*')
+        .ok_or(DecodeError::InvalidFormat)?
+        .parse()
+        .map_err(|_| DecodeError::InvalidFormat)?;
 
     if array_size == 0 {
-        return None;
+        return Err(DecodeError::InvalidArrayLength);
     }
 
     let (Some(_), Some(raw_command)) = (input.next(), input.next()) else {
-        return None;
+        return Err(DecodeError::InvalidFormat);
     };
 
     let mut args: Vec<(usize, &str)> = Vec::new();
     while let (Some(len), Some(arg)) = (input.next(), input.next()) {
-        let len = len.strip_prefix('$').unwrap().parse().unwrap();
+        let len = len
+            .strip_prefix('$')
+            .ok_or(DecodeError::InvalidFormat)?
+            .parse()
+            .map_err(|_| DecodeError::InvalidFormat)?;
+
         args.push((len, arg));
     }
 
     if array_size - 1 != args.len() {
-        panic!("Mismatched len array {array_size}!={}", args.len());
+        return Err(DecodeError::InvalidArrayLength);
     }
 
-    // should be refactor with error handling, will rely on panic for now
     let command = match raw_command.to_uppercase().as_str() {
-        "SET" => {
-            let mut timeout = None;
-
-            if args.len() == 4 {
-                let mut value: u64 = args[3].1.parse().unwrap();
-                let timeout_unit = args[2].1.to_lowercase();
-                if timeout_unit == "ex" {
-                    value *= 1000;
-                }
-                timeout = Some(value);
-            }
-            Command::Set(args[0].1.to_string(), args[1].1.to_string(), timeout)
+        "SET" if args.len() == 2 => {
+            Command::Set(args[0].1.to_string(), args[1].1.to_string(), None)
         }
-        "GET" => Command::Get(args[0].1.to_string()),
-        "ECHO" => Command::Echo(args[0].1.to_string()),
-        "PING" => Command::Ping,
-        _ => return None,
+        "SET" if args.len() == 4 => {
+            let mut value: u64 = args[3].1.parse().map_err(|_| DecodeError::InvalidFormat)?;
+
+            value = match args[2].1.to_uppercase().as_str() {
+                "EX" => value * 1000,
+                "PX" => value,
+                _ => return Err(DecodeError::InvalidArgument),
+            };
+
+            Command::Set(args[0].1.to_string(), args[1].1.to_string(), Some(value))
+        }
+        "GET" if args.len() == 1 => Command::Get(args[0].1.to_string()),
+        "ECHO" if args.len() == 1 => Command::Echo(args[0].1.to_string()),
+        "PING" if args.is_empty() => Command::Ping,
+        _ => return Err(DecodeError::UnknownOrInvalidCommand),
     };
-    Some(command)
+    Ok(command)
 }
