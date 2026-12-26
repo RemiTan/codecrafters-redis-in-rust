@@ -50,19 +50,16 @@ fn handle_connection(mut stream: TcpStream, store: Arc<Mutex<HashMap<String, Sto
         let response: String = match command {
             Command::Ping => resp_encode::simple_string("PONG"),
             Command::Get(key) => {
-                let mut store_aquired = store.lock().unwrap();
-                match store_aquired.get(&key) {
-                    Some(v) => {
-                        if !v
-                            .expire_at
-                            .is_some_and(|expire_at| expire_at <= Instant::now())
-                        {
-                            resp_encode::bulk_string(&v.value)
-                        } else {
-                            store_aquired.remove(&key);
-                            resp_encode::null()
-                        }
+                let mut store_guard = store.lock().unwrap();
+                match store_guard.get(&key) {
+                    Some(v)
+                        if v.expire_at
+                            .is_some_and(|expire_at| expire_at <= Instant::now()) =>
+                    {
+                        store_guard.remove(&key);
+                        resp_encode::null()
                     }
+                    Some(v) => resp_encode::bulk_string(&v.value),
                     None => resp_encode::null(),
                 }
             }
@@ -89,11 +86,11 @@ mod resp_encode {
     use std::str::FromStr;
 
     pub(crate) fn simple_string(s: &str) -> String {
-        format!("+{s}\r\n").to_string()
+        format!("+{s}\r\n")
     }
 
     pub(crate) fn bulk_string(s: &str) -> String {
-        format!("${}\r\n{}\r\n", s.len(), s).to_string()
+        format!("${}\r\n{}\r\n", s.len(), s)
     }
     pub(crate) fn null() -> String {
         String::from("$-1\r\n")
