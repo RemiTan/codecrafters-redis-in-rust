@@ -13,6 +13,7 @@ fn main() {
     println!("Logs from your program will appear here!");
 
     let listener = TcpListener::bind("127.0.0.1:6379").unwrap();
+    // let store = Arc
 
     for stream in listener.incoming() {
         match stream {
@@ -42,6 +43,8 @@ fn handle_connection(mut stream: TcpStream) {
 
         let response: String = match command {
             Command::Ping => "+PONG\r\n".to_string(),
+            Command::Get(key) => format!("+get operation {key}").to_string(),
+            Command::Set(key, value) => format!("+set operation {key}, {value}").to_string(),
             Command::Echo(message) => {
                 let len = message.len();
                 format!("${len}\r\n{message}\r\n")
@@ -57,6 +60,8 @@ fn handle_connection(mut stream: TcpStream) {
 enum Command {
     Ping,
     Echo(String),
+    Set(String, String),
+    Get(String),
 }
 
 fn resp_decode(input: &str) -> Option<Command> {
@@ -66,28 +71,27 @@ fn resp_decode(input: &str) -> Option<Command> {
     println!("array_size: {array_size:#?}");
 
     if array_size == 0 {
-        panic!("empty array");
+        return None;
     }
 
-    let mut array: Vec<(usize, &str)> = Vec::new();
+    let (Some(_), Some(raw_command)) = (input.next(), input.next()) else {
+        return None;
+    };
 
-    for _ in 0..array_size {
-        let len = input.next().unwrap().replace("$", "").parse().unwrap();
-        let item = input.next().unwrap();
-        array.push((len, item));
+    let mut args: Vec<(usize, &str)> = Vec::new();
+    while let (Some(len), Some(arg)) = (input.next(), input.next()) {
+        let len = len.replace("$", "").parse().unwrap();
+        args.push((len, arg));
     }
 
-    if array_size != array.len() {
-        panic!("Mismatched len array {array_size}!={}", array.len());
+    if array_size != args.len() {
+        panic!("Mismatched len array {array_size}!={}", args.len());
     }
-
-    let (_, raw_command) = array[0];
 
     let command = match raw_command {
-        "ECHO" => {
-            let (_, message) = array[1];
-            Command::Echo(message.to_string())
-        }
+        "SET" => Command::Set(args[0].1.to_string(), args[1].1.to_string()),
+        "GET" => Command::Get(args[0].1.to_string()),
+        "ECHO" => Command::Echo(args[0].1.to_string()),
         "PING" => Command::Ping,
         _ => return None,
     };
