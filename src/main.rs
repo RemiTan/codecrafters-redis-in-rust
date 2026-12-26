@@ -1,14 +1,11 @@
 #![allow(unused_imports)]
 use std::{
-    borrow::Cow,
     collections::HashMap,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex},
     thread,
 };
-
-use crate::Command::Ping;
 
 fn main() {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
@@ -45,27 +42,36 @@ fn handle_connection(mut stream: TcpStream, store: Arc<Mutex<HashMap<String, Str
         let command = resp_decode(&message).expect("Error: while decoding");
 
         let response: String = match command {
-            Command::Ping => "+PONG\r\n".to_string(),
+            Command::Ping => resp_encode::simple_string("PONG"),
             Command::Get(key) => match store.lock().unwrap().get(&key) {
-                Some(v) => {
-                    let len = v.len();
-                    format!("${len}\r\n{v}\r\n")
-                }
-                None => "$-1\r\n".to_string(),
+                Some(v) => resp_encode::bulk_string(v),
+                None => resp_encode::null(),
             },
             Command::Set(key, value) => {
                 store.lock().unwrap().insert(key, value);
-                "+OK\r\n".to_string()
+                resp_encode::simple_string("OK")
             }
-            Command::Echo(message) => {
-                let len = message.len();
-                format!("${len}\r\n{message}\r\n")
-            }
+            Command::Echo(message) => resp_encode::bulk_string(&message),
         };
 
         println!("message: {message:#?}");
         println!("response: {response:#?}");
         stream.write_all(response.as_bytes()).unwrap();
+    }
+}
+
+mod resp_encode {
+    use std::str::FromStr;
+
+    pub(crate) fn simple_string(s: &str) -> String {
+        format!("+{s}\r\n").to_string()
+    }
+
+    pub(crate) fn bulk_string(s: &str) -> String {
+        format!("${}\r\n{}\r\n", s.len(), s).to_string()
+    }
+    pub(crate) fn null() -> String {
+        String::from("$-1\r\n")
     }
 }
 
@@ -92,7 +98,7 @@ fn resp_decode(input: &str) -> Option<Command> {
 
     let mut args: Vec<(usize, &str)> = Vec::new();
     while let (Some(len), Some(arg)) = (input.next(), input.next()) {
-        let len = len.replace("$", "").parse().unwrap();
+        let len = len.strip_prefix('$').unwrap().parse().unwrap();
         args.push((len, arg));
     }
 
@@ -100,6 +106,7 @@ fn resp_decode(input: &str) -> Option<Command> {
         panic!("Mismatched len array {array_size}!={}", args.len());
     }
 
+    // should be refactor with error handling, will rely on panic for now
     let command = match raw_command {
         "SET" => Command::Set(args[0].1.to_string(), args[1].1.to_string()),
         "GET" => Command::Get(args[0].1.to_string()),
