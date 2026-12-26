@@ -36,10 +36,9 @@ fn handle_connection(mut stream: TcpStream) {
             break;
         }
 
-        let received_bytes = &buf[..bytes_read].to_vec();
-        let message = String::from_utf8_lossy(received_bytes);
+        let message = String::from_utf8_lossy(&buf[..bytes_read]);
 
-        let command = resp_decode(message.to_string()).expect("Error: while decoding");
+        let command = resp_decode(&message).expect("Error: while decoding");
 
         let response: String = match command {
             Command::Ping => "+PONG\r\n".to_string(),
@@ -60,7 +59,7 @@ enum Command {
     Echo(String),
 }
 
-fn resp_decode(input: String) -> Option<Command> {
+fn resp_decode(input: &str) -> Option<Command> {
     let mut input = input.split("\r\n");
 
     let array_size: usize = input.next().unwrap().replace("*", "").parse().unwrap();
@@ -74,11 +73,12 @@ fn resp_decode(input: String) -> Option<Command> {
 
     for _ in 0..array_size {
         let len = input.next().unwrap().replace("$", "").parse().unwrap();
-        println!("len: {len:#?}");
         let item = input.next().unwrap();
-        println!("item: {item:#?}");
-
         array.push((len, item));
+    }
+
+    if array_size == array.len() {
+        panic!("Mismatched len array {array_size}!={}", array.len());
     }
 
     let (_, raw_command) = array[0];
