@@ -77,7 +77,7 @@ fn resp_decode(input: &str) -> Option<Command> {
         array.push((len, item));
     }
 
-    if array_size == array.len() {
+    if array_size != array.len() {
         panic!("Mismatched len array {array_size}!={}", array.len());
     }
 
