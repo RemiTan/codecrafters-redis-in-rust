@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fmt,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -10,8 +10,13 @@ use std::{
 };
 
 struct StoredValue {
-    value: String,
+    value: ValueType,
     expire_at: Option<Instant>,
+}
+
+enum ValueType {
+    String(String),
+    List(VecDeque<String>),
 }
 
 fn main() {
@@ -47,35 +52,8 @@ fn handle_connection(mut stream: TcpStream, store: Arc<Mutex<HashMap<String, Sto
         let message = String::from_utf8_lossy(&buf[..bytes_read]);
 
         let command = resp_decode(&message).expect("Error: while decoding");
-
-        let response: String = match command {
-            Command::Ping => resp_encode::simple_string("PONG"),
-            Command::Get(key) => {
-                let mut store_guard = store.lock().unwrap();
-                match store_guard.get(&key) {
-                    Some(v)
-                        if v.expire_at
-                            .is_some_and(|expire_at| expire_at <= Instant::now()) =>
-                    {
-                        store_guard.remove(&key);
-                        resp_encode::null()
-                    }
-                    Some(v) => resp_encode::bulk_string(&v.value),
-                    None => resp_encode::null(),
-                }
-            }
-            Command::Set(key, value, timeout) => {
-                let expire_at: Option<Instant> =
-                    timeout.map(|v| Instant::now() + Duration::from_millis(v));
-
-                store
-                    .lock()
-                    .unwrap()
-                    .insert(key, StoredValue { value, expire_at });
-                resp_encode::simple_string("OK")
-            }
-            Command::Echo(message) => resp_encode::bulk_string(&message),
-        };
+        let response = execute_command(&command, Arc::clone(&store))
+            .expect("Error: during the execution of the command");
 
         println!("message: {message:#?}");
         println!("response: {response:#?}");
@@ -83,11 +61,89 @@ fn handle_connection(mut stream: TcpStream, store: Arc<Mutex<HashMap<String, Sto
     }
 }
 
+#[derive(Debug)]
+enum CommandExecutionError {
+    WrongType,
+}
+
+impl fmt::Display for CommandExecutionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WrongType => write!(f, "This command does not work with this type"),
+        }
+    }
+}
+
+impl std::error::Error for CommandExecutionError {}
+
+fn execute_command(
+    command: &Command,
+    store: Arc<Mutex<HashMap<String, StoredValue>>>,
+) -> Result<String, CommandExecutionError> {
+    let result = match command {
+        Command::Ping => resp_encode::simple_string("PONG"),
+        Command::Get(key) => {
+            let mut store_guard = store.lock().unwrap();
+            match store_guard.get(key) {
+                Some(value)
+                    if value
+                        .expire_at
+                        .is_some_and(|expire_at| expire_at <= Instant::now()) =>
+                {
+                    store_guard.remove(key);
+                    resp_encode::null()
+                }
+                Some(value) => match &value.value {
+                    ValueType::String(s) => resp_encode::bulk_string(s),
+                    _ => return Err(CommandExecutionError::WrongType),
+                },
+
+                None => resp_encode::null(),
+            }
+        }
+        Command::Set(key, value, timeout) => {
+            let expire_at: Option<Instant> =
+                timeout.map(|v| Instant::now() + Duration::from_millis(v));
+
+            store.lock().unwrap().insert(
+                key.clone(),
+                StoredValue {
+                    value: ValueType::String(value.clone()),
+                    expire_at,
+                },
+            );
+            resp_encode::simple_string("OK")
+        }
+        Command::Rpush(key, value) => {
+            let mut store_guard = store.lock().unwrap();
+            let stored_value = store_guard
+                .entry(key.clone())
+                .or_insert_with(|| StoredValue {
+                    value: ValueType::List(VecDeque::new()),
+                    expire_at: None,
+                });
+            match &mut stored_value.value {
+                ValueType::List(list) => {
+                    list.push_back(value.clone());
+                    resp_encode::list_length(list.len())
+                }
+                _ => return Err(CommandExecutionError::WrongType),
+            }
+        }
+        Command::Echo(message) => resp_encode::bulk_string(message),
+    };
+
+    Ok(result)
+}
+
 mod resp_encode {
     use std::str::FromStr;
 
     pub(crate) fn simple_string(s: &str) -> String {
         format!("+{s}\r\n")
+    }
+    pub(crate) fn list_length(size: usize) -> String {
+        format!("{size}\r\n")
     }
 
     pub(crate) fn bulk_string(s: &str) -> String {
@@ -103,6 +159,7 @@ enum Command {
     Echo(String),
     Set(String, String, Option<u64>),
     Get(String),
+    Rpush(String, String),
 }
 
 #[derive(Debug)]
@@ -175,6 +232,7 @@ fn resp_decode(input: &str) -> Result<Command, DecodeError> {
 
             Command::Set(args[0].1.to_string(), args[1].1.to_string(), Some(value))
         }
+        "RPUSH" if args.len() == 2 => Command::Rpush(args[0].1.to_string(), args[1].1.to_string()),
         "GET" if args.len() == 1 => Command::Get(args[0].1.to_string()),
         "ECHO" if args.len() == 1 => Command::Echo(args[0].1.to_string()),
         "PING" if args.is_empty() => Command::Ping,
