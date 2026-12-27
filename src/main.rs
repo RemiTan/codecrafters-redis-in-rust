@@ -125,7 +125,7 @@ fn execute_command(
             match &mut stored_value.value {
                 ValueType::List(list) => {
                     list.push_back(value.clone());
-                    resp_encode::list_length(list.len())
+                    resp_encode::integer(list.len() as i64)
                 }
                 _ => return Err(CommandExecutionError::WrongType),
             }
@@ -142,8 +142,9 @@ mod resp_encode {
     pub(crate) fn simple_string(s: &str) -> String {
         format!("+{s}\r\n")
     }
-    pub(crate) fn list_length(size: usize) -> String {
-        format!("{size}\r\n")
+
+    pub(crate) fn integer(i: i64) -> String {
+        format!(":{i}\r\n")
     }
 
     pub(crate) fn bulk_string(s: &str) -> String {
