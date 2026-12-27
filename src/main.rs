@@ -52,7 +52,7 @@ fn handle_connection(mut stream: TcpStream, store: Arc<Mutex<HashMap<String, Sto
         let message = String::from_utf8_lossy(&buf[..bytes_read]);
 
         let command = resp_decode(&message).expect("Error: while decoding");
-        let response = execute_command(&command, Arc::clone(&store))
+        let response = execute_command(command, Arc::clone(&store))
             .expect("Error: during the execution of the command");
 
         println!("message: {message:#?}");
@@ -77,20 +77,20 @@ impl fmt::Display for CommandExecutionError {
 impl std::error::Error for CommandExecutionError {}
 
 fn execute_command(
-    command: &Command,
+    command: Command,
     store: Arc<Mutex<HashMap<String, StoredValue>>>,
 ) -> Result<String, CommandExecutionError> {
     let result = match command {
         Command::Ping => resp_encode::simple_string("PONG"),
         Command::Get(key) => {
             let mut store_guard = store.lock().unwrap();
-            match store_guard.get(key) {
+            match store_guard.get(&key) {
                 Some(value)
                     if value
                         .expire_at
                         .is_some_and(|expire_at| expire_at <= Instant::now()) =>
                 {
-                    store_guard.remove(key);
+                    store_guard.remove(&key);
                     resp_encode::null()
                 }
                 Some(value) => match &value.value {
@@ -106,9 +106,9 @@ fn execute_command(
                 timeout.map(|v| Instant::now() + Duration::from_millis(v));
 
             store.lock().unwrap().insert(
-                key.clone(),
+                key,
                 StoredValue {
-                    value: ValueType::String(value.clone()),
+                    value: ValueType::String(value),
                     expire_at,
                 },
             );
@@ -116,21 +116,21 @@ fn execute_command(
         }
         Command::Rpush(key, values) => {
             let mut store_guard = store.lock().unwrap();
-            let stored_value = store_guard
-                .entry(key.clone())
-                .or_insert_with(|| StoredValue {
-                    value: ValueType::List(VecDeque::new()),
-                    expire_at: None,
-                });
+            let stored_value = store_guard.entry(key).or_insert_with(|| StoredValue {
+                value: ValueType::List(VecDeque::new()),
+                expire_at: None,
+            });
             match &mut stored_value.value {
                 ValueType::List(list) => {
-                    values.iter().for_each(|v| list.push_back(v.clone()));
+                    for v in values {
+                        list.push_back(v);
+                    }
                     resp_encode::integer(list.len() as i64)
                 }
                 _ => return Err(CommandExecutionError::WrongType),
             }
         }
-        Command::Echo(message) => resp_encode::bulk_string(message),
+        Command::Echo(message) => resp_encode::bulk_string(&message),
     };
 
     Ok(result)
