@@ -114,7 +114,7 @@ fn execute_command(
             );
             resp_encode::simple_string("OK")
         }
-        Command::Rpush(key, value) => {
+        Command::Rpush(key, values) => {
             let mut store_guard = store.lock().unwrap();
             let stored_value = store_guard
                 .entry(key.clone())
@@ -124,7 +124,7 @@ fn execute_command(
                 });
             match &mut stored_value.value {
                 ValueType::List(list) => {
-                    list.push_back(value.clone());
+                    values.iter().for_each(|v| list.push_back(v.clone()));
                     resp_encode::integer(list.len() as i64)
                 }
                 _ => return Err(CommandExecutionError::WrongType),
@@ -160,7 +160,7 @@ enum Command {
     Echo(String),
     Set(String, String, Option<u64>),
     Get(String),
-    Rpush(String, String),
+    Rpush(String, Vec<String>),
 }
 
 #[derive(Debug)]
@@ -233,7 +233,13 @@ fn resp_decode(input: &str) -> Result<Command, DecodeError> {
 
             Command::Set(args[0].1.to_string(), args[1].1.to_string(), Some(value))
         }
-        "RPUSH" if args.len() == 2 => Command::Rpush(args[0].1.to_string(), args[1].1.to_string()),
+        "RPUSH" if args.len() > 1 => {
+            let mut args = args.iter();
+            let key = args.next().unwrap().1.to_string();
+            let values = args.map(|item| item.1.to_string()).collect();
+
+            Command::Rpush(key, values)
+        }
         "GET" if args.len() == 1 => Command::Get(args[0].1.to_string()),
         "ECHO" if args.len() == 1 => Command::Echo(args[0].1.to_string()),
         "PING" if args.is_empty() => Command::Ping,
