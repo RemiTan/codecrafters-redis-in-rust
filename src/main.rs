@@ -161,20 +161,31 @@ fn execute_command(
                 }
             }
 
-            Command::Lpop(key) => {
+            Command::Lpop(key, count) => {
                 let mut store_guard = store.lock().unwrap();
                 let stored_value = match store_guard.get_mut(&key) {
                     Some(value) => value,
                     None => break 'block_match resp_encode::null_bulk_string(),
                 };
                 match &mut stored_value.value {
-                    ValueType::List(list) => match list.pop_front() {
-                        Some(first_element) => {
-                            println!("pop first element {first_element}");
-                            resp_encode::bulk_string(&first_element)
+                    ValueType::List(list) => {
+                        let mut return_array = Vec::new();
+                        for _ in 0..count {
+                            if let Some(element) = list.pop_front() {
+                                return_array.push(element);
+                            } else {
+                                break;
+                            }
                         }
-                        None => resp_encode::null_bulk_string(),
-                    },
+                        resp_encode::list(return_array.iter())
+                    }
+                    // ValueType::List(list) => m list {
+                    //     Some(first_element) => {
+                    //         println!("pop first element {first_element}");
+                    //         resp_encode::bulk_string(&first_element)
+                    //     }
+                    //     None => resp_encode::null_bulk_string(),
+                    // },
                     _ => return Err(CommandExecutionError::WrongType),
                 }
             }
@@ -261,7 +272,7 @@ enum Command {
     Llen(String),
     Rpush(String, Vec<String>),
     Lpush(String, Vec<String>),
-    Lpop(String),
+    Lpop(String, usize),
     Lrange(String, isize, isize),
 }
 
@@ -314,9 +325,9 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
         return Err(DecodeError::InvalidArrayLength);
     }
 
-    let command = match raw_command.to_uppercase().as_str() {
-        "SET" if args.len() == 2 => Command::Set(args[0].to_string(), args[1].to_string(), None),
-        "SET" if args.len() == 4 => {
+    let command = match (raw_command.to_uppercase().as_str(), args.len()) {
+        ("SET", 2) => Command::Set(args[0].to_string(), args[1].to_string(), None),
+        ("SET", 4) => {
             let mut value: u64 = args[3].parse().map_err(|_| DecodeError::InvalidFormat)?;
 
             value = match args[2].to_uppercase().as_str() {
@@ -327,41 +338,41 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
 
             Command::Set(args[0].to_string(), args[1].to_string(), Some(value))
         }
-        "LLEN" if args.len() == 1 => Command::Llen(args[0].to_string()),
-        "RPUSH" if args.len() > 1 => {
+        ("LLEN", 1) => Command::Llen(args[0].to_string()),
+        ("RPUSH", 1) => {
             let mut args = args.iter();
             let key = args.next().unwrap().to_string();
             let values = args.map(|item| item.to_string()).collect();
 
             Command::Rpush(key, values)
         }
-        "LPUSH" if args.len() > 1 => {
+        ("LPUSH", 1) => {
             let mut args = args.iter();
             let key = args.next().unwrap().to_string();
             let values = args.map(|item| item.to_string()).collect();
 
             Command::Lpush(key, values)
         }
-        "LPOP" if args.len() == 1 => {
+        ("LPOP", 1..=2) => {
             let mut args = args.iter();
             let key = args.next().unwrap().to_string();
-            // let value = args
-            //     .next()
-            //     .unwrap()
-            //     .parse()
-            //     .map_err(|_| DecodeError::InvalidFormat)?;
+
+            let count = match args.next() {
+                Some(s) => s.parse().map_err(|_| DecodeError::InvalidFormat)?,
+                None => 1,
+            };
 
             println!("LPOP key: {key}");
-            Command::Lpop(key)
+            Command::Lpop(key, count)
         }
-        "LRANGE" if args.len() == 3 => Command::Lrange(
+        ("LRANGE", 3) => Command::Lrange(
             args[0].to_string(),
             args[1].parse().map_err(|_| DecodeError::InvalidFormat)?,
             args[2].parse().map_err(|_| DecodeError::InvalidFormat)?,
         ),
-        "GET" if args.len() == 1 => Command::Get(args[0].to_string()),
-        "ECHO" if args.len() == 1 => Command::Echo(args[0].to_string()),
-        "PING" if args.is_empty() => Command::Ping,
+        ("GET", 1) => Command::Get(args[0].to_string()),
+        ("ECHO", 1) => Command::Echo(args[0].to_string()),
+        ("PING", 0) => Command::Ping,
         _ => return Err(DecodeError::UnknownOrInvalidCommand),
     };
     Ok(command)
