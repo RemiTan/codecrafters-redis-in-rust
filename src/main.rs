@@ -253,7 +253,7 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
                 _ => return Err(DecodeError::InvalidArgument),
             };
 
-            Command::Set(args[0].to_string(), args[1].1.to_string(), Some(value))
+            Command::Set(args[0].to_string(), args[1].to_string(), Some(value))
         }
         "RPUSH" if args.len() > 1 => {
             let mut args = args.iter();
