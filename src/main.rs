@@ -191,7 +191,10 @@ fn execute_command(
                 let mut store_guard = store.lock().unwrap();
                 let stored_value = match store_guard.get_mut(&key) {
                     Some(value) => value,
-                    None => break 'block_match resp_encode::null_array(),
+                    None => {
+                        println!("didnt find the key blpop");
+                        break 'block_match resp_encode::null_array();
+                    }
                 };
                 match &mut stored_value.value {
                     ValueType::List(list) => {
@@ -208,6 +211,7 @@ fn execute_command(
                             if let Some(timeout) = timeout
                                 && Instant::now() >= timeout
                             {
+                                println!("timeout");
                                 break resp_encode::null_array();
                             }
 
