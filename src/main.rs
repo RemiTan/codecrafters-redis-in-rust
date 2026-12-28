@@ -206,7 +206,6 @@ fn execute_command(
                     let stored_value = match store_guard.get_mut(&key) {
                         Some(value) => value,
                         None => {
-                            thread::sleep(Duration::from_millis(500));
                             continue;
                         }
                     };
@@ -220,8 +219,6 @@ fn execute_command(
                         println!("found an element");
                         break resp_encode::array([key, element].iter());
                     }
-
-                    thread::sleep(Duration::from_millis(500));
                 }
             }
 
