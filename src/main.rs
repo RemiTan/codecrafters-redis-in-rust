@@ -26,13 +26,17 @@ fn main() {
 
     let listener = TcpListener::bind("127.0.0.1:6379").unwrap();
     let store = Arc::new(Mutex::new(HashMap::<String, StoredValue>::new()));
+    let blpop_queue = Arc::new(Mutex::new(VecDeque::<usize>::new()));
 
-    for stream in listener.incoming() {
+    for (client_id, stream) in listener.incoming().enumerate() {
         let store_clone = Arc::clone(&store);
+        let blpop_queue_clone = Arc::clone(&blpop_queue);
         match stream {
             Ok(_stream) => {
                 println!("accepted new connection");
-                thread::spawn(|| handle_connection(_stream, store_clone));
+                thread::spawn(move || {
+                    handle_connection(client_id, _stream, store_clone, blpop_queue_clone)
+                });
             }
             Err(e) => {
                 println!("error: {}", e);
@@ -41,7 +45,12 @@ fn main() {
     }
 }
 
-fn handle_connection(mut stream: TcpStream, store: Arc<Mutex<HashMap<String, StoredValue>>>) {
+fn handle_connection(
+    client_id: usize,
+    mut stream: TcpStream,
+    store: Arc<Mutex<HashMap<String, StoredValue>>>,
+    blpop_queue: Arc<Mutex<VecDeque<usize>>>,
+) {
     let mut buf = [0; 1024];
     loop {
         let bytes_read = stream.read(&mut buf).expect("Failed to read");
@@ -53,8 +62,13 @@ fn handle_connection(mut stream: TcpStream, store: Arc<Mutex<HashMap<String, Sto
         let message = String::from_utf8_lossy(&buf[..bytes_read]);
 
         let command = resp_decode(message.to_string()).expect("Error: while decoding");
-        let response = execute_command(command, Arc::clone(&store))
-            .expect("Error: during the execution of the command");
+        let response = execute_command(
+            client_id,
+            command,
+            Arc::clone(&store),
+            Arc::clone(&blpop_queue),
+        )
+        .expect("Error: during the execution of the command");
 
         println!("message: {message:#?}");
         println!("response: {response:#?}");
@@ -78,8 +92,10 @@ impl fmt::Display for CommandExecutionError {
 impl std::error::Error for CommandExecutionError {}
 
 fn execute_command(
+    client_id: usize,
     command: Command,
     store: Arc<Mutex<HashMap<String, StoredValue>>>,
+    blpop_queue: Arc<Mutex<VecDeque<usize>>>,
 ) -> Result<String, CommandExecutionError> {
     let result = 'block_match: {
         match command {
@@ -188,11 +204,14 @@ fn execute_command(
             }
 
             Command::Blpop(key, timeout) => {
+                let timeout = (timeout * 1000.0) as u64;
                 let timeout = if timeout > 0 {
-                    Some(Instant::now() + Duration::from_secs(timeout))
+                    Some(Instant::now() + Duration::from_millis(timeout))
                 } else {
                     None
                 };
+
+                blpop_queue.lock().unwrap().push_back(client_id);
 
                 loop {
                     if let Some(timeout) = timeout
@@ -200,6 +219,10 @@ fn execute_command(
                     {
                         println!("timeout");
                         break resp_encode::null_array();
+                    }
+
+                    if blpop_queue.lock().unwrap().iter().next().unwrap() != &client_id {
+                        continue;
                     }
 
                     let mut store_guard = store.lock().unwrap();
@@ -217,6 +240,7 @@ fn execute_command(
 
                     if let Some(element) = element {
                         println!("found an element");
+                        blpop_queue.lock().unwrap().pop_front();
                         break resp_encode::array([key, element].iter());
                     }
                 }
@@ -308,7 +332,7 @@ enum Command {
     Rpush(String, Vec<String>),
     Lpush(String, Vec<String>),
     Lpop(String, usize),
-    Blpop(String, u64),
+    Blpop(String, f64),
     Lrange(String, isize, isize),
 }
 
