@@ -142,13 +142,21 @@ fn execute_command(
             match &stored_value.value {
                 ValueType::List(list) => {
                     let end: usize = if end < 0 {
-                        (list.len() as isize + end).unsigned_abs()
+                        if end.unsigned_abs() > list.len() {
+                            0
+                        } else {
+                            (list.len() as isize + end).unsigned_abs()
+                        }
                     } else {
                         end as usize
                     };
 
                     let start: usize = if start < 0 {
-                        (list.len() as isize + start).unsigned_abs()
+                        if start.unsigned_abs() > list.len() {
+                            0
+                        } else {
+                            (list.len() as isize + start).unsigned_abs()
+                        }
                     } else {
                         start as usize
                     };
