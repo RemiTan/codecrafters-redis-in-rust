@@ -180,16 +180,40 @@ fn execute_command(
                         if count == 1 {
                             resp_encode::bulk_string(&return_array[0])
                         } else {
-                            resp_encode::list(return_array.iter())
+                            resp_encode::array(return_array.iter())
                         }
                     }
-                    // ValueType::List(list) => m list {
-                    //     Some(first_element) => {
-                    //         println!("pop first element {first_element}");
-                    //         resp_encode::bulk_string(&first_element)
-                    //     }
-                    //     None => resp_encode::null_bulk_string(),
-                    // },
+                    _ => return Err(CommandExecutionError::WrongType),
+                }
+            }
+
+            Command::Blpop(key, timeout) => {
+                let mut store_guard = store.lock().unwrap();
+                let stored_value = match store_guard.get_mut(&key) {
+                    Some(value) => value,
+                    None => break 'block_match resp_encode::null_bulk_string(),
+                };
+                match &mut stored_value.value {
+                    ValueType::List(list) => {
+                        let timeout = if timeout > 0 {
+                            Some(Instant::now() + Duration::from_secs(timeout))
+                        } else {
+                            None
+                        };
+                        loop {
+                            if let Some(timeout) = timeout
+                                && Instant::now() >= timeout
+                            {
+                                break resp_encode::null_bulk_string();
+                            }
+
+                            if let Some(element) = list.pop_front() {
+                                break resp_encode::array([key, element].iter());
+                            }
+
+                            thread::sleep(Duration::from_millis(500));
+                        }
+                    }
                     _ => return Err(CommandExecutionError::WrongType),
                 }
             }
@@ -198,7 +222,7 @@ fn execute_command(
                 let store_guard = store.lock().unwrap();
                 let stored_value = match store_guard.get(&key) {
                     Some(value) => value,
-                    None => return Ok(resp_encode::list(std::iter::empty())),
+                    None => return Ok(resp_encode::array(std::iter::empty())),
                 };
 
                 match &stored_value.value {
@@ -226,10 +250,10 @@ fn execute_command(
                         let end = min(end, list.len() - 1);
 
                         if start >= end {
-                            break 'block_match resp_encode::list(std::iter::empty());
+                            break 'block_match resp_encode::array(std::iter::empty());
                         }
 
-                        resp_encode::list(list.range(start..=end))
+                        resp_encode::array(list.range(start..=end))
                     }
                     _ => return Err(CommandExecutionError::WrongType),
                 }
@@ -252,12 +276,15 @@ mod resp_encode {
         format!(":{i}\r\n")
     }
 
-    pub(crate) fn list<'a>(values: impl ExactSizeIterator<Item = &'a String>) -> String {
+    pub(crate) fn array<'a>(values: impl ExactSizeIterator<Item = &'a String>) -> String {
         let mut output = format!("*{}\r\n", values.len());
         for value in values {
             output += format!("${}\r\n{}\r\n", value.len(), value).as_str();
         }
         output
+    }
+    pub(crate) fn null_array() -> String {
+        String::from("*-1\r\n")
     }
 
     pub(crate) fn bulk_string(s: &str) -> String {
@@ -277,6 +304,7 @@ enum Command {
     Rpush(String, Vec<String>),
     Lpush(String, Vec<String>),
     Lpop(String, usize),
+    Blpop(String, u64),
     Lrange(String, isize, isize),
 }
 
@@ -366,8 +394,18 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
                 None => 1,
             };
 
-            println!("LPOP key: {key}");
             Command::Lpop(key, count)
+        }
+        ("BLPOP", 2) => {
+            let mut args = args.iter();
+            let key = args.next().unwrap().to_string();
+            let timeout = args
+                .next()
+                .unwrap()
+                .parse()
+                .map_err(|_| DecodeError::InvalidFormat)?;
+
+            Command::Blpop(key, timeout)
         }
         ("LRANGE", 3) => Command::Lrange(
             args[0].to_string(),
