@@ -204,20 +204,17 @@ fn execute_command(
             }
 
             Command::Blpop(key, timeout) => {
+                blpop_queue.lock().unwrap().push_back(client_id);
                 let timeout = (timeout * 1000.0) as u64;
                 let timeout = if timeout > 0 {
                     Some(Instant::now() + Duration::from_millis(timeout))
                 } else {
                     None
                 };
-
-                blpop_queue.lock().unwrap().push_back(client_id);
-
                 loop {
                     if let Some(timeout) = timeout
                         && Instant::now() >= timeout
                     {
-                        println!("timeout");
                         break resp_encode::null_array();
                     }
 
