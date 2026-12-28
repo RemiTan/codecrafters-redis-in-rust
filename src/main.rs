@@ -188,37 +188,38 @@ fn execute_command(
             }
 
             Command::Blpop(key, timeout) => {
-                let mut store_guard = store.lock().unwrap();
-                let stored_value = match store_guard.get_mut(&key) {
-                    Some(value) => value,
-                    None => {
-                        println!("didnt find the key blpop");
-                        break 'block_match resp_encode::null_array();
-                    }
+                let timeout = if timeout > 0 {
+                    Some(Instant::now() + Duration::from_secs(timeout))
+                } else {
+                    None
                 };
-                match &mut stored_value.value {
-                    ValueType::List(list) => {
-                        let timeout = if timeout > 0 {
-                            Some(Instant::now() + Duration::from_secs(timeout))
-                        } else {
-                            None
-                        };
-                        loop {
-                            if let Some(element) = list.pop_front() {
-                                break resp_encode::array([key, element].iter());
-                            }
-
-                            if let Some(timeout) = timeout
-                                && Instant::now() >= timeout
-                            {
-                                println!("timeout");
-                                break resp_encode::null_array();
-                            }
-
-                            thread::sleep(Duration::from_millis(500));
-                        }
+                loop {
+                    if let Some(timeout) = timeout
+                        && Instant::now() >= timeout
+                    {
+                        println!("timeout");
+                        break resp_encode::null_array();
                     }
-                    _ => return Err(CommandExecutionError::WrongType),
+
+                    let mut store_guard = store.lock().unwrap();
+                    let stored_value = match store_guard.get_mut(&key) {
+                        Some(value) => value,
+                        None => {
+                            println!("didnt find the key blpop");
+                            break 'block_match resp_encode::null_array();
+                        }
+                    };
+
+                    let element = match &mut stored_value.value {
+                        ValueType::List(list) => list.pop_front(),
+                        _ => return Err(CommandExecutionError::WrongType),
+                    };
+
+                    if let Some(element) = element {
+                        break 'block_match resp_encode::array([key, element].iter());
+                    }
+
+                    thread::sleep(Duration::from_millis(500));
                 }
             }
 
