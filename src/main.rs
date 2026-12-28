@@ -193,6 +193,7 @@ fn execute_command(
                 } else {
                     None
                 };
+
                 loop {
                     if let Some(timeout) = timeout
                         && Instant::now() >= timeout
@@ -205,8 +206,8 @@ fn execute_command(
                     let stored_value = match store_guard.get_mut(&key) {
                         Some(value) => value,
                         None => {
-                            println!("didnt find the key blpop");
-                            break 'block_match resp_encode::null_array();
+                            thread::sleep(Duration::from_millis(500));
+                            continue;
                         }
                     };
 
