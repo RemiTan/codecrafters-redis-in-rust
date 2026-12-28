@@ -131,6 +131,22 @@ fn execute_command(
                 _ => return Err(CommandExecutionError::WrongType),
             }
         }
+        Command::Lpush(key, values) => {
+            let mut store_guard = store.lock().unwrap();
+            let stored_value = store_guard.entry(key).or_insert_with(|| StoredValue {
+                value: ValueType::List(VecDeque::new()),
+                expire_at: None,
+            });
+            match &mut stored_value.value {
+                ValueType::List(list) => {
+                    for v in values {
+                        list.push_front(v);
+                    }
+                    resp_encode::integer(list.len() as i64)
+                }
+                _ => return Err(CommandExecutionError::WrongType),
+            }
+        }
 
         Command::Lrange(key, start, end) => {
             let store_guard = store.lock().unwrap();
@@ -211,6 +227,7 @@ enum Command {
     Set(String, String, Option<u64>),
     Get(String),
     Rpush(String, Vec<String>),
+    Lpush(String, Vec<String>),
     Lrange(String, isize, isize),
 }
 
@@ -282,6 +299,13 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
             let values = args.map(|item| item.to_string()).collect();
 
             Command::Rpush(key, values)
+        }
+        "LPUSH" if args.len() > 1 => {
+            let mut args = args.iter();
+            let key = args.next().unwrap().to_string();
+            let values = args.map(|item| item.to_string()).collect();
+
+            Command::Lpush(key, values)
         }
         "LRANGE" if args.len() == 3 => Command::Lrange(
             args[0].to_string(),
