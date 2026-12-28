@@ -191,7 +191,7 @@ fn execute_command(
                 let mut store_guard = store.lock().unwrap();
                 let stored_value = match store_guard.get_mut(&key) {
                     Some(value) => value,
-                    None => break 'block_match resp_encode::null_bulk_string(),
+                    None => break 'block_match resp_encode::null_array(),
                 };
                 match &mut stored_value.value {
                     ValueType::List(list) => {
