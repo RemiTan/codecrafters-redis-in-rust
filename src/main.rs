@@ -1,5 +1,6 @@
 #![allow(unused_imports)]
 use std::{
+    cmp::min,
     collections::{HashMap, VecDeque},
     fmt,
     io::{Read, Write},
@@ -51,7 +52,7 @@ fn handle_connection(mut stream: TcpStream, store: Arc<Mutex<HashMap<String, Sto
 
         let message = String::from_utf8_lossy(&buf[..bytes_read]);
 
-        let command = resp_decode(&message).expect("Error: while decoding");
+        let command = resp_decode(message).expect("Error: while decoding");
         let response = execute_command(command, Arc::clone(&store))
             .expect("Error: during the execution of the command");
 
@@ -130,6 +131,26 @@ fn execute_command(
                 _ => return Err(CommandExecutionError::WrongType),
             }
         }
+
+        Command::Lrange(key, start, end) => {
+            let store_guard = store.lock().unwrap();
+            let stored_value = match store_guard.get(&key) {
+                Some(value) => value,
+                None => return Ok(resp_encode::list(std::iter::empty())),
+            };
+
+            match &stored_value.value {
+                ValueType::List(list) => {
+                    let end = min(end, list.len() - 1);
+                    if start >= end {
+                        return Ok(resp_encode::list(std::iter::empty()));
+                    }
+
+                    resp_encode::list(list.range(start..=end))
+                }
+                _ => return Err(CommandExecutionError::WrongType),
+            }
+        }
         Command::Echo(message) => resp_encode::bulk_string(&message),
     };
 
@@ -147,6 +168,14 @@ mod resp_encode {
         format!(":{i}\r\n")
     }
 
+    pub(crate) fn list<'a>(values: impl ExactSizeIterator<Item = &'a String>) -> String {
+        let mut output = format!("*{}\r\n", values.len());
+        for value in values {
+            output += format!("${}\r\n{}\r\n", value.len(), value).as_str();
+        }
+        output
+    }
+
     pub(crate) fn bulk_string(s: &str) -> String {
         format!("${}\r\n{}\r\n", s.len(), s)
     }
@@ -161,6 +190,7 @@ enum Command {
     Set(String, String, Option<u64>),
     Get(String),
     Rpush(String, Vec<String>),
+    Lrange(String, usize, usize),
 }
 
 #[derive(Debug)]
@@ -184,7 +214,7 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-fn resp_decode(input: &str) -> Result<Command, DecodeError> {
+fn resp_decode(input: String) -> Result<Command, DecodeError> {
     let mut input = input.split("\r\n");
 
     let array_size: usize = input
@@ -203,15 +233,9 @@ fn resp_decode(input: &str) -> Result<Command, DecodeError> {
         return Err(DecodeError::InvalidFormat);
     };
 
-    let mut args: Vec<(usize, &str)> = Vec::new();
-    while let (Some(len), Some(arg)) = (input.next(), input.next()) {
-        let len = len
-            .strip_prefix('$')
-            .ok_or(DecodeError::InvalidFormat)?
-            .parse()
-            .map_err(|_| DecodeError::InvalidFormat)?;
-
-        args.push((len, arg));
+    let mut args: Vec<&str> = Vec::new();
+    while let (Some(_), Some(arg)) = (input.next(), input.next()) {
+        args.push(arg);
     }
 
     if array_size - 1 != args.len() {
@@ -219,29 +243,32 @@ fn resp_decode(input: &str) -> Result<Command, DecodeError> {
     }
 
     let command = match raw_command.to_uppercase().as_str() {
-        "SET" if args.len() == 2 => {
-            Command::Set(args[0].1.to_string(), args[1].1.to_string(), None)
-        }
+        "SET" if args.len() == 2 => Command::Set(args[0].to_string(), args[1].to_string(), None),
         "SET" if args.len() == 4 => {
-            let mut value: u64 = args[3].1.parse().map_err(|_| DecodeError::InvalidFormat)?;
+            let mut value: u64 = args[3].parse().map_err(|_| DecodeError::InvalidFormat)?;
 
-            value = match args[2].1.to_uppercase().as_str() {
+            value = match args[2].to_uppercase().as_str() {
                 "EX" => value * 1000,
                 "PX" => value,
                 _ => return Err(DecodeError::InvalidArgument),
             };
 
-            Command::Set(args[0].1.to_string(), args[1].1.to_string(), Some(value))
+            Command::Set(args[0].to_string(), args[1].1.to_string(), Some(value))
         }
         "RPUSH" if args.len() > 1 => {
             let mut args = args.iter();
-            let key = args.next().unwrap().1.to_string();
-            let values = args.map(|item| item.1.to_string()).collect();
+            let key = args.next().unwrap().to_string();
+            let values = args.map(|item| item.to_string()).collect();
 
             Command::Rpush(key, values)
         }
-        "GET" if args.len() == 1 => Command::Get(args[0].1.to_string()),
-        "ECHO" if args.len() == 1 => Command::Echo(args[0].1.to_string()),
+        "LRANGE" if args.len() == 3 => Command::Lrange(
+            args[0].to_string(),
+            args[1].parse().map_err(|_| DecodeError::InvalidFormat)?,
+            args[2].parse().map_err(|_| DecodeError::InvalidFormat)?,
+        ),
+        "GET" if args.len() == 1 => Command::Get(args[0].to_string()),
+        "ECHO" if args.len() == 1 => Command::Echo(args[0].to_string()),
         "PING" if args.is_empty() => Command::Ping,
         _ => return Err(DecodeError::UnknownOrInvalidCommand),
     };
