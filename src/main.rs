@@ -342,7 +342,7 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
 
             Command::Lpush(key, values)
         }
-        "LPOP" if args.len() == 2 => {
+        "LPOP" if args.len() == 1 => {
             let mut args = args.iter();
             let key = args.next().unwrap().to_string();
             // let value = args
