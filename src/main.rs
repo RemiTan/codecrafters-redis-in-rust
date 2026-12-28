@@ -115,6 +115,18 @@ fn execute_command(
             );
             resp_encode::simple_string("OK")
         }
+        Command::Llen(key) => {
+            let store_guard = store.lock().unwrap();
+            let stored_value = match store_guard.get(&key) {
+                Some(value) => value,
+                None => return Ok(resp_encode::integer(0)),
+            };
+
+            match &stored_value.value {
+                ValueType::List(list) => resp_encode::integer(list.len()),
+                _ => return Err(CommandExecutionError::WrongType),
+            }
+        }
         Command::Rpush(key, values) => {
             let mut store_guard = store.lock().unwrap();
             let stored_value = store_guard.entry(key).or_insert_with(|| StoredValue {
@@ -195,13 +207,13 @@ fn execute_command(
 }
 
 mod resp_encode {
-    use std::str::FromStr;
+    use std::{fmt::Display, str::FromStr};
 
     pub(crate) fn simple_string(s: &str) -> String {
         format!("+{s}\r\n")
     }
 
-    pub(crate) fn integer(i: i64) -> String {
+    pub(crate) fn integer(i: impl Display) -> String {
         format!(":{i}\r\n")
     }
 
@@ -226,6 +238,7 @@ enum Command {
     Echo(String),
     Set(String, String, Option<u64>),
     Get(String),
+    Llen(String),
     Rpush(String, Vec<String>),
     Lpush(String, Vec<String>),
     Lrange(String, isize, isize),
@@ -293,6 +306,7 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
 
             Command::Set(args[0].to_string(), args[1].to_string(), Some(value))
         }
+        "LLEN" if args.len() == 1 => Command::Llen(args[0].to_string()),
         "RPUSH" if args.len() > 1 => {
             let mut args = args.iter();
             let key = args.next().unwrap().to_string();
