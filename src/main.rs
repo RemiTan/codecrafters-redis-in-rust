@@ -142,13 +142,13 @@ fn execute_command(
             match &stored_value.value {
                 ValueType::List(list) => {
                     let end: usize = if end < 0 {
-                        list.len() - end as usize
+                        (list.len() as isize + end) as usize
                     } else {
                         end as usize
                     };
 
                     let start: usize = if start < 0 {
-                        list.len() - start as usize
+                        (list.len() as isize + start) as usize
                     } else {
                         start as usize
                     };
