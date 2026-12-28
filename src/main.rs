@@ -20,23 +20,33 @@ enum ValueType {
     List(VecDeque<String>),
 }
 
+struct RedisState {
+    store: HashMap<String, StoredValue>,
+    blpop_queue: HashMap<String, VecDeque<usize>>,
+}
+
+impl RedisState {
+    fn new() -> Self {
+        RedisState {
+            store: HashMap::new(),
+            blpop_queue: HashMap::new(),
+        }
+    }
+}
+
 fn main() {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     println!("Logs from your program will appear here!");
 
     let listener = TcpListener::bind("127.0.0.1:6379").unwrap();
-    let store = Arc::new(Mutex::new(HashMap::<String, StoredValue>::new()));
-    let blpop_queue = Arc::new(Mutex::new(VecDeque::<usize>::new()));
+    let state = Arc::new(Mutex::new(RedisState::new()));
 
     for (client_id, stream) in listener.incoming().enumerate() {
-        let store_clone = Arc::clone(&store);
-        let blpop_queue_clone = Arc::clone(&blpop_queue);
+        let state_clone = Arc::clone(&state);
         match stream {
             Ok(_stream) => {
                 println!("accepted new connection");
-                thread::spawn(move || {
-                    handle_connection(client_id, _stream, store_clone, blpop_queue_clone)
-                });
+                thread::spawn(move || handle_connection(client_id, _stream, state_clone));
             }
             Err(e) => {
                 println!("error: {}", e);
@@ -45,12 +55,7 @@ fn main() {
     }
 }
 
-fn handle_connection(
-    client_id: usize,
-    mut stream: TcpStream,
-    store: Arc<Mutex<HashMap<String, StoredValue>>>,
-    blpop_queue: Arc<Mutex<VecDeque<usize>>>,
-) {
+fn handle_connection(client_id: usize, mut stream: TcpStream, state: Arc<Mutex<RedisState>>) {
     let mut buf = [0; 1024];
     loop {
         let bytes_read = stream.read(&mut buf).expect("Failed to read");
@@ -62,13 +67,8 @@ fn handle_connection(
         let message = String::from_utf8_lossy(&buf[..bytes_read]);
 
         let command = resp_decode(message.to_string()).expect("Error: while decoding");
-        let response = execute_command(
-            client_id,
-            command,
-            Arc::clone(&store),
-            Arc::clone(&blpop_queue),
-        )
-        .expect("Error: during the execution of the command");
+        let response = execute_command(client_id, command, Arc::clone(&state))
+            .expect("Error: during the execution of the command");
 
         println!("message: {message:#?}");
         println!("response: {response:#?}");
@@ -94,21 +94,20 @@ impl std::error::Error for CommandExecutionError {}
 fn execute_command(
     client_id: usize,
     command: Command,
-    store: Arc<Mutex<HashMap<String, StoredValue>>>,
-    blpop_queue: Arc<Mutex<VecDeque<usize>>>,
+    state: Arc<Mutex<RedisState>>,
 ) -> Result<String, CommandExecutionError> {
     let result = 'block_match: {
         match command {
             Command::Ping => resp_encode::simple_string("PONG"),
             Command::Get(key) => {
-                let mut store_guard = store.lock().unwrap();
-                match store_guard.get(&key) {
+                let mut store_guard = state.lock().unwrap();
+                match store_guard.store.get(&key) {
                     Some(value)
                         if value
                             .expire_at
                             .is_some_and(|expire_at| expire_at <= Instant::now()) =>
                     {
-                        store_guard.remove(&key);
+                        store_guard.store.remove(&key);
                         resp_encode::null_bulk_string()
                     }
                     Some(value) => match &value.value {
@@ -123,7 +122,7 @@ fn execute_command(
                 let expire_at: Option<Instant> =
                     timeout.map(|v| Instant::now() + Duration::from_millis(v));
 
-                store.lock().unwrap().insert(
+                state.lock().unwrap().store.insert(
                     key,
                     StoredValue {
                         value: ValueType::String(value),
@@ -133,8 +132,8 @@ fn execute_command(
                 resp_encode::simple_string("OK")
             }
             Command::Llen(key) => {
-                let store_guard = store.lock().unwrap();
-                let stored_value = match store_guard.get(&key) {
+                let state_guard = state.lock().unwrap();
+                let stored_value = match state_guard.store.get(&key) {
                     Some(value) => value,
                     None => break 'block_match resp_encode::integer(0),
                 };
@@ -145,8 +144,8 @@ fn execute_command(
                 }
             }
             Command::Rpush(key, values) => {
-                let mut store_guard = store.lock().unwrap();
-                let stored_value = store_guard.entry(key).or_insert_with(|| StoredValue {
+                let mut state_guard = state.lock().unwrap();
+                let stored_value = state_guard.store.entry(key).or_insert_with(|| StoredValue {
                     value: ValueType::List(VecDeque::new()),
                     expire_at: None,
                 });
@@ -161,8 +160,8 @@ fn execute_command(
                 }
             }
             Command::Lpush(key, values) => {
-                let mut store_guard = store.lock().unwrap();
-                let stored_value = store_guard.entry(key).or_insert_with(|| StoredValue {
+                let mut state_guard = state.lock().unwrap();
+                let stored_value = state_guard.store.entry(key).or_insert_with(|| StoredValue {
                     value: ValueType::List(VecDeque::new()),
                     expire_at: None,
                 });
@@ -178,8 +177,8 @@ fn execute_command(
             }
 
             Command::Lpop(key, count) => {
-                let mut store_guard = store.lock().unwrap();
-                let stored_value = match store_guard.get_mut(&key) {
+                let mut state_guard = state.lock().unwrap();
+                let stored_value = match state_guard.store.get_mut(&key) {
                     Some(value) => value,
                     None => break 'block_match resp_encode::null_bulk_string(),
                 };
@@ -204,7 +203,13 @@ fn execute_command(
             }
 
             Command::Blpop(key, timeout) => {
-                blpop_queue.lock().unwrap().push_back(client_id);
+                state
+                    .lock()
+                    .unwrap()
+                    .blpop_queue
+                    .entry(key.clone())
+                    .or_insert_with(VecDeque::new)
+                    .push_back(client_id);
 
                 let timeout = (timeout * 1000.0) as u64;
                 let timeout = if timeout > 0 {
@@ -219,12 +224,21 @@ fn execute_command(
                         break resp_encode::null_array();
                     }
 
-                    if blpop_queue.lock().unwrap().iter().next().unwrap() != &client_id {
+                    let mut state_guard = state.lock().unwrap();
+
+                    if state_guard
+                        .blpop_queue
+                        .get(&key)
+                        .unwrap()
+                        .iter()
+                        .next()
+                        .unwrap()
+                        != &client_id
+                    {
                         continue;
                     }
 
-                    let mut store_guard = store.lock().unwrap();
-                    let stored_value = match store_guard.get_mut(&key) {
+                    let stored_value = match state_guard.store.get_mut(&key) {
                         Some(value) => value,
                         None => {
                             continue;
@@ -238,16 +252,22 @@ fn execute_command(
 
                     if let Some(element) = element {
                         println!("found an element");
-                        break resp_encode::array([key, element].iter());
+                        break resp_encode::array([key.clone(), element].iter());
                     }
                 };
-                blpop_queue.lock().unwrap().retain(|x| x != &client_id);
+                state
+                    .lock()
+                    .unwrap()
+                    .blpop_queue
+                    .get_mut(&key)
+                    .unwrap()
+                    .retain(|x| x != &client_id);
                 result
             }
 
             Command::Lrange(key, start, end) => {
-                let store_guard = store.lock().unwrap();
-                let stored_value = match store_guard.get(&key) {
+                let state_guard = state.lock().unwrap();
+                let stored_value = match state_guard.store.get(&key) {
                     Some(value) => value,
                     None => return Ok(resp_encode::array(std::iter::empty())),
                 };
