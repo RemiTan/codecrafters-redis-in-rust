@@ -69,7 +69,7 @@ fn handle_connection(client_id: usize, mut stream: TcpStream, state: Arc<Mutex<R
 
         let command = resp_decode(message.to_string()).expect("Error: while decoding");
         let response = execute_command(client_id, command, Arc::clone(&state))
-            .expect("Error: during the execution of the command");
+            .unwrap_or_else(resp_encode::error_message);
 
         println!("message: {message:#?}");
         println!("response: {response:#?}");
@@ -80,12 +80,24 @@ fn handle_connection(client_id: usize, mut stream: TcpStream, state: Arc<Mutex<R
 #[derive(Debug)]
 enum CommandExecutionError {
     WrongType,
+    InvalidStreamIdMustBeGreaterLastEvent,
+    InvalidStreamIdValue,
 }
 
 impl fmt::Display for CommandExecutionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::WrongType => write!(f, "This command does not work with this type"),
+            Self::WrongType => write!(
+                f,
+                "WRONGTYPE Operation against a key holding the wrong kind of value"
+            ),
+            Self::InvalidStreamIdMustBeGreaterLastEvent => write!(
+                f,
+                "ERR The ID specified in XADD is equal or smaller than the target stream top item"
+            ),
+            Self::InvalidStreamIdValue => {
+                write!(f, "ERR The ID specified in XADD must be greater than 0-0")
+            }
         }
     }
 }
@@ -326,17 +338,30 @@ fn execute_command(
                     _ => return Err(CommandExecutionError::WrongType),
                 }
             }
-            Command::Xadd(key, key_values_to_add) => {
+            Command::Xadd(stream_key, id, key, value) => {
                 let mut state_guard = state.lock().unwrap();
-                let stored_value = state_guard.store.entry(key).or_insert_with(|| StoredValue {
-                    value: ValueType::Stream(VecDeque::new()),
-                    expire_at: None,
-                });
+                let stored_value =
+                    state_guard
+                        .store
+                        .entry(stream_key)
+                        .or_insert_with(|| StoredValue {
+                            value: ValueType::Stream(VecDeque::new()),
+                            expire_at: None,
+                        });
 
                 let id = match &mut stored_value.value {
-                    ValueType::Stream(key_values) => {
-                        let id = key_values_to_add[0].0.clone();
-                        key_values.extend(key_values_to_add);
+                    ValueType::Stream(events) => {
+                        if let Some(last_event) = events.iter().last() {
+                            if id == "0-0" {
+                                return Err(CommandExecutionError::InvalidStreamIdValue);
+                            } else if id <= last_event.0 {
+                                return Err(
+                                    CommandExecutionError::InvalidStreamIdMustBeGreaterLastEvent,
+                                );
+                            }
+                        }
+
+                        events.push_back((id.clone(), key, value));
                         id
                     }
                     _ => return Err(CommandExecutionError::WrongType),
@@ -379,6 +404,9 @@ mod resp_encode {
     pub(crate) fn null_bulk_string() -> String {
         String::from("$-1\r\n")
     }
+    pub(crate) fn error_message(err: impl std::error::Error) -> String {
+        format!("-{err}\r\n")
+    }
 }
 
 enum Command {
@@ -393,7 +421,7 @@ enum Command {
     Lpop(String, usize),
     Blpop(String, f64),
     Lrange(String, isize, isize),
-    Xadd(String, Vec<(String, String, String)>),
+    Xadd(String, String, String, String),
 }
 
 #[derive(Debug)]
@@ -500,21 +528,12 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
             args[1].parse().map_err(|_| DecodeError::InvalidFormat)?,
             args[2].parse().map_err(|_| DecodeError::InvalidFormat)?,
         ),
-        ("XADD", _args) if _args > 3 => {
-            let key = args[0].to_string();
-            let values = args[1..]
-                .chunks(3)
-                .map(|pair| {
-                    (
-                        pair[0].to_string(),
-                        pair[1].to_string(),
-                        pair[2].to_string(),
-                    )
-                })
-                .collect();
-
-            Command::Xadd(key, values)
-        }
+        ("XADD", 4) => Command::Xadd(
+            args[0].to_string(),
+            args[1].to_string(),
+            args[2].to_string(),
+            args[3].to_string(),
+        ),
         ("GET", 1) => Command::Get(args[0].to_string()),
         ("TYPE", 1) => Command::Type(args[0].to_string()),
         ("ECHO", 1) => Command::Echo(args[0].to_string()),
