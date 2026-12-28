@@ -204,7 +204,7 @@ fn execute_command(
                             if let Some(timeout) = timeout
                                 && Instant::now() >= timeout
                             {
-                                break resp_encode::null_bulk_string();
+                                break resp_encode::null_array();
                             }
 
                             if let Some(element) = list.pop_front() {
