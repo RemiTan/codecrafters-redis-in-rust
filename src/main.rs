@@ -201,14 +201,14 @@ fn execute_command(
                             None
                         };
                         loop {
+                            if let Some(element) = list.pop_front() {
+                                break resp_encode::array([key, element].iter());
+                            }
+
                             if let Some(timeout) = timeout
                                 && Instant::now() >= timeout
                             {
                                 break resp_encode::null_array();
-                            }
-
-                            if let Some(element) = list.pop_front() {
-                                break resp_encode::array([key, element].iter());
                             }
 
                             thread::sleep(Duration::from_millis(500));
