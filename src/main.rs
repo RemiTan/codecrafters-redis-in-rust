@@ -351,6 +351,7 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
             //     .parse()
             //     .map_err(|_| DecodeError::InvalidFormat)?;
 
+            println!("LPOP key: {key}");
             Command::Lpop(key)
         }
         "LRANGE" if args.len() == 3 => Command::Lrange(
