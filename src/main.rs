@@ -177,7 +177,11 @@ fn execute_command(
                                 break;
                             }
                         }
-                        resp_encode::list(return_array.iter())
+                        if count == 1 {
+                            resp_encode::bulk_string(&return_array[0])
+                        } else {
+                            resp_encode::list(return_array.iter())
+                        }
                     }
                     // ValueType::List(list) => m list {
                     //     Some(first_element) => {
