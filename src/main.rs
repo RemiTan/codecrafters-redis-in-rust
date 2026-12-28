@@ -339,14 +339,14 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
             Command::Set(args[0].to_string(), args[1].to_string(), Some(value))
         }
         ("LLEN", 1) => Command::Llen(args[0].to_string()),
-        ("RPUSH", 1) => {
+        ("RPUSH", _args) if _args > 1 => {
             let mut args = args.iter();
             let key = args.next().unwrap().to_string();
             let values = args.map(|item| item.to_string()).collect();
 
             Command::Rpush(key, values)
         }
-        ("LPUSH", 1) => {
+        ("LPUSH", _args) if _args > 1 => {
             let mut args = args.iter();
             let key = args.next().unwrap().to_string();
             let values = args.map(|item| item.to_string()).collect();
