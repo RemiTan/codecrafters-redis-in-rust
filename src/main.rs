@@ -217,7 +217,8 @@ fn execute_command(
                     };
 
                     if let Some(element) = element {
-                        break 'block_match resp_encode::array([key, element].iter());
+                        println!("found an element");
+                        break resp_encode::array([key, element].iter());
                     }
 
                     thread::sleep(Duration::from_millis(500));
