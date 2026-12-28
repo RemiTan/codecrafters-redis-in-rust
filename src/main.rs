@@ -168,11 +168,13 @@ fn execute_command(
                     None => break 'block_match resp_encode::null_bulk_string(),
                 };
                 match &mut stored_value.value {
-                    ValueType::List(list) if list.is_empty() => resp_encode::null_bulk_string(),
-                    ValueType::List(list) => {
-                        let first_element = list.pop_front().unwrap();
-                        resp_encode::bulk_string(&first_element)
-                    }
+                    ValueType::List(list) => match list.pop_front() {
+                        Some(first_element) => {
+                            println!("pop first element {first_element}");
+                            resp_encode::bulk_string(&first_element)
+                        }
+                        None => resp_encode::null_bulk_string(),
+                    },
                     _ => return Err(CommandExecutionError::WrongType),
                 }
             }
