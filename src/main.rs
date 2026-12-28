@@ -81,126 +81,144 @@ fn execute_command(
     command: Command,
     store: Arc<Mutex<HashMap<String, StoredValue>>>,
 ) -> Result<String, CommandExecutionError> {
-    let result = match command {
-        Command::Ping => resp_encode::simple_string("PONG"),
-        Command::Get(key) => {
-            let mut store_guard = store.lock().unwrap();
-            match store_guard.get(&key) {
-                Some(value)
-                    if value
-                        .expire_at
-                        .is_some_and(|expire_at| expire_at <= Instant::now()) =>
-                {
-                    store_guard.remove(&key);
-                    resp_encode::null()
+    let result = 'block_match: {
+        match command {
+            Command::Ping => resp_encode::simple_string("PONG"),
+            Command::Get(key) => {
+                let mut store_guard = store.lock().unwrap();
+                match store_guard.get(&key) {
+                    Some(value)
+                        if value
+                            .expire_at
+                            .is_some_and(|expire_at| expire_at <= Instant::now()) =>
+                    {
+                        store_guard.remove(&key);
+                        resp_encode::null_bulk_string()
+                    }
+                    Some(value) => match &value.value {
+                        ValueType::String(s) => resp_encode::bulk_string(s),
+                        _ => return Err(CommandExecutionError::WrongType),
+                    },
+
+                    None => resp_encode::null_bulk_string(),
                 }
-                Some(value) => match &value.value {
-                    ValueType::String(s) => resp_encode::bulk_string(s),
+            }
+            Command::Set(key, value, timeout) => {
+                let expire_at: Option<Instant> =
+                    timeout.map(|v| Instant::now() + Duration::from_millis(v));
+
+                store.lock().unwrap().insert(
+                    key,
+                    StoredValue {
+                        value: ValueType::String(value),
+                        expire_at,
+                    },
+                );
+                resp_encode::simple_string("OK")
+            }
+            Command::Llen(key) => {
+                let store_guard = store.lock().unwrap();
+                let stored_value = match store_guard.get(&key) {
+                    Some(value) => value,
+                    None => break 'block_match resp_encode::integer(0),
+                };
+
+                match &stored_value.value {
+                    ValueType::List(list) => resp_encode::integer(list.len()),
                     _ => return Err(CommandExecutionError::WrongType),
-                },
-
-                None => resp_encode::null(),
-            }
-        }
-        Command::Set(key, value, timeout) => {
-            let expire_at: Option<Instant> =
-                timeout.map(|v| Instant::now() + Duration::from_millis(v));
-
-            store.lock().unwrap().insert(
-                key,
-                StoredValue {
-                    value: ValueType::String(value),
-                    expire_at,
-                },
-            );
-            resp_encode::simple_string("OK")
-        }
-        Command::Llen(key) => {
-            let store_guard = store.lock().unwrap();
-            let stored_value = match store_guard.get(&key) {
-                Some(value) => value,
-                None => return Ok(resp_encode::integer(0)),
-            };
-
-            match &stored_value.value {
-                ValueType::List(list) => resp_encode::integer(list.len()),
-                _ => return Err(CommandExecutionError::WrongType),
-            }
-        }
-        Command::Rpush(key, values) => {
-            let mut store_guard = store.lock().unwrap();
-            let stored_value = store_guard.entry(key).or_insert_with(|| StoredValue {
-                value: ValueType::List(VecDeque::new()),
-                expire_at: None,
-            });
-            match &mut stored_value.value {
-                ValueType::List(list) => {
-                    for v in values {
-                        list.push_back(v);
-                    }
-                    resp_encode::integer(list.len() as i64)
                 }
-                _ => return Err(CommandExecutionError::WrongType),
             }
-        }
-        Command::Lpush(key, values) => {
-            let mut store_guard = store.lock().unwrap();
-            let stored_value = store_guard.entry(key).or_insert_with(|| StoredValue {
-                value: ValueType::List(VecDeque::new()),
-                expire_at: None,
-            });
-            match &mut stored_value.value {
-                ValueType::List(list) => {
-                    for v in values {
-                        list.push_front(v);
-                    }
-                    resp_encode::integer(list.len() as i64)
-                }
-                _ => return Err(CommandExecutionError::WrongType),
-            }
-        }
-
-        Command::Lrange(key, start, end) => {
-            let store_guard = store.lock().unwrap();
-            let stored_value = match store_guard.get(&key) {
-                Some(value) => value,
-                None => return Ok(resp_encode::list(std::iter::empty())),
-            };
-
-            match &stored_value.value {
-                ValueType::List(list) => {
-                    let end: usize = if end < 0 {
-                        if end.unsigned_abs() > list.len() {
-                            0
-                        } else {
-                            (list.len() as isize + end).unsigned_abs()
+            Command::Rpush(key, values) => {
+                let mut store_guard = store.lock().unwrap();
+                let stored_value = store_guard.entry(key).or_insert_with(|| StoredValue {
+                    value: ValueType::List(VecDeque::new()),
+                    expire_at: None,
+                });
+                match &mut stored_value.value {
+                    ValueType::List(list) => {
+                        for v in values {
+                            list.push_back(v);
                         }
-                    } else {
-                        end as usize
-                    };
-
-                    let start: usize = if start < 0 {
-                        if start.unsigned_abs() > list.len() {
-                            0
-                        } else {
-                            (list.len() as isize + start).unsigned_abs()
-                        }
-                    } else {
-                        start as usize
-                    };
-
-                    let end = min(end, list.len() - 1);
-
-                    if start >= end {
-                        return Ok(resp_encode::list(std::iter::empty()));
+                        resp_encode::integer(list.len() as i64)
                     }
-
-                    resp_encode::list(list.range(start..=end))
+                    _ => return Err(CommandExecutionError::WrongType),
                 }
-                _ => return Err(CommandExecutionError::WrongType),
             }
+            Command::Lpush(key, values) => {
+                let mut store_guard = store.lock().unwrap();
+                let stored_value = store_guard.entry(key).or_insert_with(|| StoredValue {
+                    value: ValueType::List(VecDeque::new()),
+                    expire_at: None,
+                });
+                match &mut stored_value.value {
+                    ValueType::List(list) => {
+                        for v in values {
+                            list.push_front(v);
+                        }
+                        resp_encode::integer(list.len() as i64)
+                    }
+                    _ => return Err(CommandExecutionError::WrongType),
+                }
+            }
+
+            Command::Lpop(key) => {
+                let mut store_guard = store.lock().unwrap();
+                let stored_value = match store_guard.get_mut(&key) {
+                    Some(value) => value,
+                    None => break 'block_match resp_encode::null_bulk_string(),
+                };
+                match &mut stored_value.value {
+                    ValueType::List(list) if list.is_empty() => resp_encode::null_bulk_string(),
+                    ValueType::List(list) => {
+                        let first_element = list.pop_front().unwrap();
+                        resp_encode::bulk_string(&first_element)
+                    }
+                    _ => return Err(CommandExecutionError::WrongType),
+                }
+            }
+
+            Command::Lrange(key, start, end) => {
+                let store_guard = store.lock().unwrap();
+                let stored_value = match store_guard.get(&key) {
+                    Some(value) => value,
+                    None => return Ok(resp_encode::list(std::iter::empty())),
+                };
+
+                match &stored_value.value {
+                    ValueType::List(list) => {
+                        let end: usize = if end < 0 {
+                            if end.unsigned_abs() > list.len() {
+                                0
+                            } else {
+                                (list.len() as isize + end).unsigned_abs()
+                            }
+                        } else {
+                            end as usize
+                        };
+
+                        let start: usize = if start < 0 {
+                            if start.unsigned_abs() > list.len() {
+                                0
+                            } else {
+                                (list.len() as isize + start).unsigned_abs()
+                            }
+                        } else {
+                            start as usize
+                        };
+
+                        let end = min(end, list.len() - 1);
+
+                        if start >= end {
+                            break 'block_match resp_encode::list(std::iter::empty());
+                        }
+
+                        resp_encode::list(list.range(start..=end))
+                    }
+                    _ => return Err(CommandExecutionError::WrongType),
+                }
+            }
+            Command::Echo(message) => resp_encode::bulk_string(&message),
         }
-        Command::Echo(message) => resp_encode::bulk_string(&message),
     };
 
     Ok(result)
@@ -228,7 +246,7 @@ mod resp_encode {
     pub(crate) fn bulk_string(s: &str) -> String {
         format!("${}\r\n{}\r\n", s.len(), s)
     }
-    pub(crate) fn null() -> String {
+    pub(crate) fn null_bulk_string() -> String {
         String::from("$-1\r\n")
     }
 }
@@ -241,6 +259,7 @@ enum Command {
     Llen(String),
     Rpush(String, Vec<String>),
     Lpush(String, Vec<String>),
+    Lpop(String),
     Lrange(String, isize, isize),
 }
 
@@ -320,6 +339,17 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
             let values = args.map(|item| item.to_string()).collect();
 
             Command::Lpush(key, values)
+        }
+        "LPOP" if args.len() == 2 => {
+            let mut args = args.iter();
+            let key = args.next().unwrap().to_string();
+            // let value = args
+            //     .next()
+            //     .unwrap()
+            //     .parse()
+            //     .map_err(|_| DecodeError::InvalidFormat)?;
+
+            Command::Lpop(key)
         }
         "LRANGE" if args.len() == 3 => Command::Lrange(
             args[0].to_string(),
