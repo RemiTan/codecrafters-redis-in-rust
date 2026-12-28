@@ -118,6 +118,25 @@ fn execute_command(
                     None => resp_encode::null_bulk_string(),
                 }
             }
+            Command::Type(key) => {
+                let mut store_guard = state.lock().unwrap();
+                match store_guard.store.get(&key) {
+                    Some(value)
+                        if value
+                            .expire_at
+                            .is_some_and(|expire_at| expire_at <= Instant::now()) =>
+                    {
+                        store_guard.store.remove(&key);
+                        resp_encode::simple_string("none")
+                    }
+                    Some(value) => match &value.value {
+                        ValueType::String(_) => resp_encode::simple_string("string"),
+                        ValueType::List(_) => resp_encode::simple_string("list"),
+                    },
+
+                    None => resp_encode::simple_string("none"),
+                }
+            }
             Command::Set(key, value, timeout) => {
                 let expire_at: Option<Instant> =
                     timeout.map(|v| Instant::now() + Duration::from_millis(v));
@@ -208,7 +227,7 @@ fn execute_command(
                     .unwrap()
                     .blpop_queue
                     .entry(key.clone())
-                    .or_insert_with(VecDeque::new)
+                    .or_default()
                     .push_back(client_id);
 
                 let timeout = (timeout * 1000.0) as u64;
@@ -344,6 +363,7 @@ mod resp_encode {
 
 enum Command {
     Ping,
+    Type(String),
     Echo(String),
     Set(String, String, Option<u64>),
     Get(String),
@@ -460,6 +480,7 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
             args[2].parse().map_err(|_| DecodeError::InvalidFormat)?,
         ),
         ("GET", 1) => Command::Get(args[0].to_string()),
+        ("TYPE", 1) => Command::Type(args[0].to_string()),
         ("ECHO", 1) => Command::Echo(args[0].to_string()),
         ("PING", 0) => Command::Ping,
         _ => return Err(DecodeError::UnknownOrInvalidCommand),
