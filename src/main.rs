@@ -141,7 +141,20 @@ fn execute_command(
 
             match &stored_value.value {
                 ValueType::List(list) => {
+                    let end: usize = if end < 0 {
+                        list.len() - end as usize
+                    } else {
+                        end as usize
+                    };
+
+                    let start: usize = if start < 0 {
+                        list.len() - start as usize
+                    } else {
+                        start as usize
+                    };
+
                     let end = min(end, list.len() - 1);
+
                     if start >= end {
                         return Ok(resp_encode::list(std::iter::empty()));
                     }
@@ -190,7 +203,7 @@ enum Command {
     Set(String, String, Option<u64>),
     Get(String),
     Rpush(String, Vec<String>),
-    Lrange(String, usize, usize),
+    Lrange(String, isize, isize),
 }
 
 #[derive(Debug)]
