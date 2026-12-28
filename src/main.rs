@@ -205,13 +205,14 @@ fn execute_command(
 
             Command::Blpop(key, timeout) => {
                 blpop_queue.lock().unwrap().push_back(client_id);
+
                 let timeout = (timeout * 1000.0) as u64;
                 let timeout = if timeout > 0 {
                     Some(Instant::now() + Duration::from_millis(timeout))
                 } else {
                     None
                 };
-                loop {
+                let result = loop {
                     if let Some(timeout) = timeout
                         && Instant::now() >= timeout
                     {
@@ -237,10 +238,11 @@ fn execute_command(
 
                     if let Some(element) = element {
                         println!("found an element");
-                        blpop_queue.lock().unwrap().pop_front();
                         break resp_encode::array([key, element].iter());
                     }
-                }
+                };
+                blpop_queue.lock().unwrap().retain(|x| x != &client_id);
+                result
             }
 
             Command::Lrange(key, start, end) => {
