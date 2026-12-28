@@ -52,7 +52,7 @@ fn handle_connection(mut stream: TcpStream, store: Arc<Mutex<HashMap<String, Sto
 
         let message = String::from_utf8_lossy(&buf[..bytes_read]);
 
-        let command = resp_decode(message).expect("Error: while decoding");
+        let command = resp_decode(message.to_string()).expect("Error: while decoding");
         let response = execute_command(command, Arc::clone(&store))
             .expect("Error: during the execution of the command");
 
