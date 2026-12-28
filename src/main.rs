@@ -1,7 +1,7 @@
 #![allow(unused_imports)]
 use std::{
     cmp::min,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, VecDeque, btree_map::Values},
     fmt,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -18,6 +18,7 @@ struct StoredValue {
 enum ValueType {
     String(String),
     List(VecDeque<String>),
+    Stream(VecDeque<(String, String, String)>),
 }
 
 struct RedisState {
@@ -132,6 +133,7 @@ fn execute_command(
                     Some(value) => match &value.value {
                         ValueType::String(_) => resp_encode::simple_string("string"),
                         ValueType::List(_) => resp_encode::simple_string("list"),
+                        ValueType::Stream(_) => resp_encode::simple_string("stream"),
                     },
 
                     None => resp_encode::simple_string("none"),
@@ -324,6 +326,24 @@ fn execute_command(
                     _ => return Err(CommandExecutionError::WrongType),
                 }
             }
+            Command::Xadd(key, key_values_to_add) => {
+                let mut state_guard = state.lock().unwrap();
+                let stored_value = state_guard.store.entry(key).or_insert_with(|| StoredValue {
+                    value: ValueType::Stream(VecDeque::new()),
+                    expire_at: None,
+                });
+
+                let id = match &mut stored_value.value {
+                    ValueType::Stream(key_values) => {
+                        let id = key_values_to_add[0].0.clone();
+                        key_values.extend(key_values_to_add);
+                        id
+                    }
+                    _ => return Err(CommandExecutionError::WrongType),
+                };
+
+                resp_encode::bulk_string(&id)
+            }
             Command::Echo(message) => resp_encode::bulk_string(&message),
         }
     };
@@ -373,6 +393,7 @@ enum Command {
     Lpop(String, usize),
     Blpop(String, f64),
     Lrange(String, isize, isize),
+    Xadd(String, Vec<(String, String, String)>),
 }
 
 #[derive(Debug)]
@@ -479,6 +500,21 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
             args[1].parse().map_err(|_| DecodeError::InvalidFormat)?,
             args[2].parse().map_err(|_| DecodeError::InvalidFormat)?,
         ),
+        ("XADD", _args) if _args > 3 => {
+            let key = args[0].to_string();
+            let values = args[1..]
+                .chunks(3)
+                .map(|pair| {
+                    (
+                        pair[0].to_string(),
+                        pair[1].to_string(),
+                        pair[2].to_string(),
+                    )
+                })
+                .collect();
+
+            Command::Xadd(key, values)
+        }
         ("GET", 1) => Command::Get(args[0].to_string()),
         ("TYPE", 1) => Command::Type(args[0].to_string()),
         ("ECHO", 1) => Command::Echo(args[0].to_string()),
