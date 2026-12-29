@@ -7,7 +7,7 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 struct StoredValue {
@@ -356,6 +356,17 @@ fn execute_command(
                             Some(last_event) => match id.as_str() {
                                 "0-0" => return Err(CommandExecutionError::InvalidStreamIdValue),
                                 id if id.ends_with("*") => {
+                                    let starting_pattern = if id == "*" {
+                                        SystemTime::now()
+                                            .duration_since(UNIX_EPOCH)
+                                            .unwrap()
+                                            .as_millis()
+                                            .to_string()
+                                            + "-"
+                                    } else {
+                                        id.replace("*", "")
+                                    };
+
                                     let sequence_number: usize =
                                         if last_event.0.starts_with(&defined_pattern) {
                                             last_event
@@ -369,7 +380,8 @@ fn execute_command(
                                         } else {
                                             0
                                         };
-                                    id.replace("*", &sequence_number.to_string())
+
+                                    starting_pattern + &sequence_number.to_string()
                                 }
                                 id if id <= last_event.0.as_str() => return Err(
                                     CommandExecutionError::InvalidStreamIdMustBeGreaterLastEvent,
@@ -377,6 +389,7 @@ fn execute_command(
                                 id => id.to_string(),
                             },
                             None => match id.as_str() {
+                                "0-0" => return Err(CommandExecutionError::InvalidStreamIdValue),
                                 "0-*" => "0-1".to_string(),
                                 id if id.ends_with("*") => id.replace("*", "0"),
                                 id => id.to_string(),
