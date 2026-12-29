@@ -18,7 +18,7 @@ struct StoredValue {
 enum ValueType {
     String(String),
     List(VecDeque<String>),
-    Stream(VecDeque<(String, String, String)>),
+    Stream(VecDeque<(String, VecDeque<String>)>),
 }
 
 struct RedisState {
@@ -338,7 +338,7 @@ fn execute_command(
                     _ => return Err(CommandExecutionError::WrongType),
                 }
             }
-            Command::Xadd(stream_key, id, key, value) => {
+            Command::Xadd(stream_key, id, key_values) => {
                 let mut state_guard = state.lock().unwrap();
                 let stored_value =
                     state_guard
@@ -351,7 +351,6 @@ fn execute_command(
 
                 let id = match &mut stored_value.value {
                     ValueType::Stream(events) => {
-                        let defined_pattern = id.replace("*", "");
                         let id = match events.iter().last() {
                             Some(last_event) => match id.as_str() {
                                 "0-0" => return Err(CommandExecutionError::InvalidStreamIdValue),
@@ -368,7 +367,7 @@ fn execute_command(
                                     };
 
                                     let sequence_number: usize =
-                                        if last_event.0.starts_with(&defined_pattern) {
+                                        if last_event.0.starts_with(&starting_pattern) {
                                             last_event
                                                 .0
                                                 .split("-")
@@ -404,7 +403,7 @@ fn execute_command(
                             },
                         };
 
-                        events.push_back((id.clone(), key, value));
+                        events.push_back((id.clone(), key_values));
                         id
                     }
                     _ => return Err(CommandExecutionError::WrongType),
@@ -412,6 +411,29 @@ fn execute_command(
 
                 resp_encode::bulk_string(&id)
             }
+
+            Command::Xrange(stream_key, start, end) => {
+                let mut state_guard = state.lock().unwrap();
+                let stored_value =
+                    state_guard
+                        .store
+                        .entry(stream_key)
+                        .or_insert_with(|| StoredValue {
+                            value: ValueType::Stream(VecDeque::new()),
+                            expire_at: None,
+                        });
+
+                match &mut stored_value.value {
+                    ValueType::Stream(events) => resp_encode::stream(
+                        events
+                            .iter()
+                            .filter(|event| start <= event.0 && event.0 <= end),
+                    ),
+
+                    _ => return Err(CommandExecutionError::WrongType),
+                }
+            }
+
             Command::Echo(message) => resp_encode::bulk_string(&message),
         }
     };
@@ -420,7 +442,11 @@ fn execute_command(
 }
 
 mod resp_encode {
-    use std::{fmt::Display, str::FromStr};
+    use std::{
+        collections::{VecDeque, binary_heap::Iter},
+        fmt::Display,
+        str::FromStr,
+    };
 
     pub(crate) fn simple_string(s: &str) -> String {
         format!("+{s}\r\n")
@@ -437,6 +463,24 @@ mod resp_encode {
         }
         output
     }
+
+    pub(crate) fn stream<'a>(
+        events: impl Iterator<Item = &'a (String, VecDeque<String>)>,
+    ) -> String {
+        let mut output = String::new();
+        let mut event_count = 0;
+        for event in events {
+            output += &format!(
+                "*2\r\n{}{}",
+                super::resp_encode::bulk_string(&event.0),
+                super::resp_encode::array(event.1.iter())
+            );
+            event_count += 1;
+        }
+
+        format!("*{event_count}\r\n{output}")
+    }
+
     pub(crate) fn null_array() -> String {
         String::from("*-1\r\n")
     }
@@ -464,7 +508,8 @@ enum Command {
     Lpop(String, usize),
     Blpop(String, f64),
     Lrange(String, isize, isize),
-    Xadd(String, String, String, String),
+    Xadd(String, String, VecDeque<String>),
+    Xrange(String, String, String),
 }
 
 #[derive(Debug)]
@@ -571,11 +616,16 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
             args[1].parse().map_err(|_| DecodeError::InvalidFormat)?,
             args[2].parse().map_err(|_| DecodeError::InvalidFormat)?,
         ),
-        ("XADD", 4) => Command::Xadd(
+        ("XADD", _args) if _args >= 4 => {
+            let stream_key = args[0].to_string();
+            let id = args[1].to_string();
+            let key_values = args[2..].iter().map(|item| item.to_string()).collect();
+            Command::Xadd(stream_key, id, key_values)
+        }
+        ("XRANGE", 3) => Command::Xrange(
             args[0].to_string(),
             args[1].to_string(),
             args[2].to_string(),
-            args[3].to_string(),
         ),
         ("GET", 1) => Command::Get(args[0].to_string()),
         ("TYPE", 1) => Command::Type(args[0].to_string()),
