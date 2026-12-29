@@ -351,15 +351,37 @@ fn execute_command(
 
                 let id = match &mut stored_value.value {
                     ValueType::Stream(events) => {
-                        if let Some(last_event) = events.iter().last() {
-                            if id == "0-0" {
-                                return Err(CommandExecutionError::InvalidStreamIdValue);
-                            } else if id <= last_event.0 {
-                                return Err(
+                        let defined_pattern = id.replace("*", "");
+                        let id = match events.iter().last() {
+                            Some(last_event) => match id.as_str() {
+                                "0-0" => return Err(CommandExecutionError::InvalidStreamIdValue),
+                                id if id.ends_with("*") => {
+                                    let sequence_number: usize =
+                                        if last_event.0.starts_with(&defined_pattern) {
+                                            last_event
+                                                .0
+                                                .split("-")
+                                                .last()
+                                                .unwrap()
+                                                .parse::<usize>()
+                                                .unwrap()
+                                                + 1
+                                        } else {
+                                            0
+                                        };
+                                    id.replace("*", &sequence_number.to_string())
+                                }
+                                id if id <= last_event.0.as_str() => return Err(
                                     CommandExecutionError::InvalidStreamIdMustBeGreaterLastEvent,
-                                );
-                            }
-                        }
+                                ),
+                                id => id.to_string(),
+                            },
+                            None => match id.as_str() {
+                                "0-*" => "0-1".to_string(),
+                                id if id.ends_with("*") => id.replace("*", "0"),
+                                id => id.to_string(),
+                            },
+                        };
 
                         events.push_back((id.clone(), key, value));
                         id
