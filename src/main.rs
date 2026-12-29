@@ -424,11 +424,11 @@ fn execute_command(
                         });
 
                 match &mut stored_value.value {
-                    ValueType::Stream(events) => resp_encode::stream(
-                        events
-                            .iter()
-                            .filter(|event| (start == "-" || start <= event.0) && event.0 <= end),
-                    ),
+                    ValueType::Stream(events) => {
+                        resp_encode::stream(events.iter().filter(|event| {
+                            (start == "-" || start <= event.0) && (end == "+" || event.0 <= end)
+                        }))
+                    }
 
                     _ => return Err(CommandExecutionError::WrongType),
                 }
