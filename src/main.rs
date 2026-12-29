@@ -427,7 +427,7 @@ fn execute_command(
                     ValueType::Stream(events) => resp_encode::stream(
                         events
                             .iter()
-                            .filter(|event| start <= event.0 && event.0 <= end),
+                            .filter(|event| (start == "-" || start <= event.0) && event.0 <= end),
                     ),
 
                     _ => return Err(CommandExecutionError::WrongType),
