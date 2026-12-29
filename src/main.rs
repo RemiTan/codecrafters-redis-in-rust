@@ -421,7 +421,7 @@ fn execute_command(
                 let state_guard = state.lock().unwrap();
                 let stored_value = match state_guard.store.get(&stream_key) {
                     Some(value) => value,
-                    None => return Err(CommandExecutionError::MissingKey),
+                    None => break 'block_match resp_encode::null_array(),
                 };
 
                 match &stored_value.value {
@@ -435,23 +435,45 @@ fn execute_command(
                 }
             }
 
-            Command::Xread(stream_key_id_pairs) => {
-                let state_guard = state.lock().unwrap();
+            Command::Xread(stream_key_id_pairs, timeout) => {
+                let timeout =
+                    timeout.map(|timeout| Instant::now() + Duration::from_millis(timeout));
 
                 let mut output = format!("*{}\r\n", stream_key_id_pairs.len());
                 for (stream_key, id) in stream_key_id_pairs {
-                    let stored_value = match state_guard.store.get(&stream_key) {
-                        Some(value) => value,
-                        None => return Err(CommandExecutionError::MissingKey),
-                    };
+                    loop {
+                        let state_guard = state.lock().unwrap();
+                        if timeout.is_some_and(|t| Instant::now() >= t) {
+                            println!("timeout loop");
+                            break 'block_match resp_encode::null_array();
+                        }
+                        let stored_value = match state_guard.store.get(&stream_key) {
+                            Some(value) => value,
+                            None => {
+                                if timeout.is_some() {
+                                    continue;
+                                } else {
+                                    return Err(CommandExecutionError::MissingKey);
+                                }
+                            }
+                        };
 
-                    output += &match &stored_value.value {
-                        ValueType::Stream(events) => resp_encode::stream_with_stream_key(
-                            &stream_key,
-                            events.iter().filter(|event| event.0 > id),
-                        ),
-                        _ => return Err(CommandExecutionError::WrongType),
-                    };
+                        output += &match &stored_value.value {
+                            ValueType::Stream(events)
+                                if timeout.is_some()
+                                    && events.iter().filter(|event| event.0 > id).count() == 0 =>
+                            {
+                                continue;
+                            }
+                            ValueType::Stream(events) => resp_encode::stream_with_stream_key(
+                                &stream_key,
+                                events.iter().filter(|event| event.0 > id),
+                            ),
+                            _ => return Err(CommandExecutionError::WrongType),
+                        };
+
+                        break;
+                    }
                 }
                 output
             }
@@ -542,7 +564,7 @@ enum Command {
     Lrange(String, isize, isize),
     Xadd(String, String, VecDeque<String>),
     Xrange(String, String, String),
-    Xread(VecDeque<(String, String)>),
+    Xread(VecDeque<(String, String)>, Option<u64>),
 }
 
 #[derive(Debug)]
@@ -661,16 +683,42 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
             args[2].to_string(),
         ),
         ("XREAD", _args_count) if _args_count >= 3 && args[0].to_uppercase() == "STREAMS" => {
-            let stream_keys = args[1..]
-                .iter()
-                .filter(|item| !item.contains("-"))
-                .map(|item| item.to_string());
-            let ids = args[1..]
-                .iter()
-                .filter(|item| item.contains("-"))
-                .map(|item| item.to_string());
+            let args = args[1..].to_vec();
 
-            Command::Xread(zip(stream_keys, ids).collect())
+            if !args.len().is_multiple_of(2) {
+                return Err(DecodeError::InvalidArrayLength);
+            }
+            let midpoint = args.len() / 2;
+            let stream_key_id_pairs = args[..midpoint]
+                .iter()
+                .zip(args[midpoint..].iter())
+                .map(|(key, id)| (key.to_string(), id.to_string()))
+                .collect();
+
+            Command::Xread(stream_key_id_pairs, None)
+        }
+        ("XREAD", _args_count)
+            if _args_count >= 3
+                && args[0].to_uppercase() == "BLOCK"
+                && args[2].to_uppercase() == "STREAMS" =>
+        {
+            let timeout: u64 = args[1].parse().map_err(|_| DecodeError::InvalidFormat)?;
+
+            let args = args[3..].to_vec();
+
+            if !args.len().is_multiple_of(2) {
+                return Err(DecodeError::InvalidArrayLength);
+            }
+
+            let midpoint = args.len() / 2;
+            let stream_key_id_pairs = args[..midpoint]
+                .iter()
+                .zip(args[midpoint..].iter())
+                .map(|(key, id)| (key.to_string(), id.to_string()))
+                .collect();
+
+            println!("jai cree block");
+            Command::Xread(stream_key_id_pairs, Some(timeout))
         }
         ("GET", 1) => Command::Get(args[0].to_string()),
         ("TYPE", 1) => Command::Type(args[0].to_string()),
