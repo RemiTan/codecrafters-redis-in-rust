@@ -4,6 +4,7 @@ use std::{
     collections::{HashMap, VecDeque, btree_map::Values},
     fmt,
     io::{Read, Write},
+    iter::zip,
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex},
     thread,
@@ -82,6 +83,7 @@ enum CommandExecutionError {
     WrongType,
     InvalidStreamIdMustBeGreaterLastEvent,
     InvalidStreamIdValue,
+    MissingKey,
 }
 
 impl fmt::Display for CommandExecutionError {
@@ -97,6 +99,9 @@ impl fmt::Display for CommandExecutionError {
             ),
             Self::InvalidStreamIdValue => {
                 write!(f, "ERR The ID specified in XADD must be greater than 0-0")
+            }
+            Self::MissingKey => {
+                write!(f, "MISSING The provided key does not exist.")
             }
         }
     }
@@ -302,7 +307,7 @@ fn execute_command(
                 let state_guard = state.lock().unwrap();
                 let stored_value = match state_guard.store.get(&key) {
                     Some(value) => value,
-                    None => return Ok(resp_encode::array(std::iter::empty())),
+                    None => break 'block_match resp_encode::array(std::iter::empty()),
                 };
 
                 match &stored_value.value {
@@ -413,17 +418,13 @@ fn execute_command(
             }
 
             Command::Xrange(stream_key, start, end) => {
-                let mut state_guard = state.lock().unwrap();
-                let stored_value =
-                    state_guard
-                        .store
-                        .entry(stream_key)
-                        .or_insert_with(|| StoredValue {
-                            value: ValueType::Stream(VecDeque::new()),
-                            expire_at: None,
-                        });
+                let state_guard = state.lock().unwrap();
+                let stored_value = match state_guard.store.get(&stream_key) {
+                    Some(value) => value,
+                    None => return Err(CommandExecutionError::MissingKey),
+                };
 
-                match &mut stored_value.value {
+                match &stored_value.value {
                     ValueType::Stream(events) => {
                         resp_encode::stream(events.iter().filter(|event| {
                             (start == "-" || start <= event.0) && (end == "+" || event.0 <= end)
@@ -434,25 +435,25 @@ fn execute_command(
                 }
             }
 
-            Command::Xread(stream_key, id) => {
-                let mut state_guard = state.lock().unwrap();
-                let stored_value =
-                    state_guard
-                        .store
-                        .entry(stream_key.clone())
-                        .or_insert_with(|| StoredValue {
-                            value: ValueType::Stream(VecDeque::new()),
-                            expire_at: None,
-                        });
+            Command::Xread(stream_key_id_pairs) => {
+                let state_guard = state.lock().unwrap();
 
-                println!("id: {id}");
-                match &mut stored_value.value {
-                    ValueType::Stream(events) => resp_encode::stream_with_stream_key(
-                        &stream_key,
-                        events.iter().filter(|event| event.0 > id),
-                    ),
-                    _ => return Err(CommandExecutionError::WrongType),
+                let mut output = format!("*{}\r\n", stream_key_id_pairs.len());
+                for (stream_key, id) in stream_key_id_pairs {
+                    let stored_value = match state_guard.store.get(&stream_key) {
+                        Some(value) => value,
+                        None => return Err(CommandExecutionError::MissingKey),
+                    };
+
+                    output += &match &stored_value.value {
+                        ValueType::Stream(events) => resp_encode::stream_with_stream_key(
+                            &stream_key,
+                            events.iter().filter(|event| event.0 > id),
+                        ),
+                        _ => return Err(CommandExecutionError::WrongType),
+                    };
                 }
+                output
             }
 
             Command::Echo(message) => resp_encode::bulk_string(&message),
@@ -506,7 +507,7 @@ mod resp_encode {
         events: impl Iterator<Item = &'a (String, VecDeque<String>)>,
     ) -> String {
         format!(
-            "*1\r\n*2\r\n{}{}",
+            "*2\r\n{}{}",
             super::resp_encode::bulk_string(stream_key),
             super::resp_encode::stream(events)
         )
@@ -541,7 +542,7 @@ enum Command {
     Lrange(String, isize, isize),
     Xadd(String, String, VecDeque<String>),
     Xrange(String, String, String),
-    Xread(String, String),
+    Xread(VecDeque<(String, String)>),
 }
 
 #[derive(Debug)]
@@ -659,8 +660,17 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
             args[1].to_string(),
             args[2].to_string(),
         ),
-        ("XREAD", 3) if args[0].to_uppercase() == "STREAMS" => {
-            Command::Xread(args[1].to_string(), args[2].to_string())
+        ("XREAD", _args_count) if _args_count >= 3 && args[0].to_uppercase() == "STREAMS" => {
+            let stream_keys = args[1..]
+                .iter()
+                .filter(|item| !item.contains("-"))
+                .map(|item| item.to_string());
+            let ids = args[1..]
+                .iter()
+                .filter(|item| item.contains("-"))
+                .map(|item| item.to_string());
+
+            Command::Xread(zip(stream_keys, ids).collect())
         }
         ("GET", 1) => Command::Get(args[0].to_string()),
         ("TYPE", 1) => Command::Type(args[0].to_string()),
