@@ -391,6 +391,14 @@ fn execute_command(
                             None => match id.as_str() {
                                 "0-0" => return Err(CommandExecutionError::InvalidStreamIdValue),
                                 "0-*" => "0-1".to_string(),
+                                "*" => {
+                                    SystemTime::now()
+                                        .duration_since(UNIX_EPOCH)
+                                        .unwrap()
+                                        .as_millis()
+                                        .to_string()
+                                        + "-0"
+                                }
                                 id if id.ends_with("*") => id.replace("*", "0"),
                                 id => id.to_string(),
                             },
