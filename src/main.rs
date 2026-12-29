@@ -434,6 +434,27 @@ fn execute_command(
                 }
             }
 
+            Command::Xread(stream_key, id) => {
+                let mut state_guard = state.lock().unwrap();
+                let stored_value =
+                    state_guard
+                        .store
+                        .entry(stream_key.clone())
+                        .or_insert_with(|| StoredValue {
+                            value: ValueType::Stream(VecDeque::new()),
+                            expire_at: None,
+                        });
+
+                println!("id: {id}");
+                match &mut stored_value.value {
+                    ValueType::Stream(events) => resp_encode::stream_with_stream_key(
+                        &stream_key,
+                        events.iter().filter(|event| event.0 > id),
+                    ),
+                    _ => return Err(CommandExecutionError::WrongType),
+                }
+            }
+
             Command::Echo(message) => resp_encode::bulk_string(&message),
         }
     };
@@ -480,6 +501,16 @@ mod resp_encode {
 
         format!("*{event_count}\r\n{output}")
     }
+    pub(crate) fn stream_with_stream_key<'a>(
+        stream_key: &str,
+        events: impl Iterator<Item = &'a (String, VecDeque<String>)>,
+    ) -> String {
+        format!(
+            "*1\r\n*2\r\n{}{}",
+            super::resp_encode::bulk_string(stream_key),
+            super::resp_encode::stream(events)
+        )
+    }
 
     pub(crate) fn null_array() -> String {
         String::from("*-1\r\n")
@@ -510,6 +541,7 @@ enum Command {
     Lrange(String, isize, isize),
     Xadd(String, String, VecDeque<String>),
     Xrange(String, String, String),
+    Xread(String, String),
 }
 
 #[derive(Debug)]
@@ -627,6 +659,9 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
             args[1].to_string(),
             args[2].to_string(),
         ),
+        ("XREAD", 3) if args[0].to_uppercase() == "STREAMS" => {
+            Command::Xread(args[1].to_string(), args[2].to_string())
+        }
         ("GET", 1) => Command::Get(args[0].to_string()),
         ("TYPE", 1) => Command::Type(args[0].to_string()),
         ("ECHO", 1) => Command::Echo(args[0].to_string()),
