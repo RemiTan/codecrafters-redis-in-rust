@@ -1,4 +1,4 @@
-use crate::commands::resp;
+use crate::commands::{execute_command, resp};
 use crate::errors::CommandExecutionError;
 use crate::redis_state::{Client, RedisState, ValueType};
 
@@ -33,7 +33,9 @@ pub(crate) fn execute_transaction_command(
                     return Err(CommandExecutionError::ExecWithoutMultiError);
                 }
                 client.switch_transaction_off();
-                resp::encode::simple_string("OK")
+
+                // execute_command(client, command, state),
+                resp::encode::null_array()
             }
         }
     };
