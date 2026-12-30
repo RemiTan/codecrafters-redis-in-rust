@@ -11,6 +11,7 @@ use std::{
 pub(crate) enum TransactionCommand {
     Incr { key: String },
     Multi,
+    Exec,
 }
 
 pub(crate) fn execute_transaction_command(
@@ -23,8 +24,15 @@ pub(crate) fn execute_transaction_command(
             TransactionCommand::Incr { key } => {
                 resp::encode::integer(state.lock().unwrap().store.incr(&key)?)
             }
-            TransactionCommand::Multi {} => {
+            TransactionCommand::Multi => {
                 client.switch_transaction_on();
+                resp::encode::simple_string("OK")
+            }
+            TransactionCommand::Exec => {
+                if !client.is_in_transaction() {
+                    return Err(CommandExecutionError::ExecWithoutMultiError);
+                }
+                client.switch_transaction_off();
                 resp::encode::simple_string("OK")
             }
         }

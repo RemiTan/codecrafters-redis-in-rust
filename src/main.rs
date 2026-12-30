@@ -129,6 +129,7 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
         }),
 
         ("MULTI", 0) => CommandType::Transaction(TransactionCommand::Multi),
+        ("EXEC", 0) => CommandType::Transaction(TransactionCommand::Exec),
         ("LLEN", 1) => CommandType::List(ListCommand::Llen {
             key: args[0].to_string(),
         }),
