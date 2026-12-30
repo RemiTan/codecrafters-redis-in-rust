@@ -1,4 +1,4 @@
-use crate::redis_state::{RedisState, ValueType};
+use crate::redis_state::{Client, RedisState, ValueType};
 use crate::{commands::resp, errors::CommandExecutionError};
 
 use std::cmp::min;
@@ -26,7 +26,7 @@ pub(crate) enum StreamCommand {
 }
 
 pub(crate) fn execute_stream_command(
-    _client_id: usize,
+    _client: &mut Client,
     command: StreamCommand,
     state: Arc<Mutex<RedisState>>,
 ) -> Result<String, CommandExecutionError> {

@@ -6,9 +6,9 @@ mod redis_state;
 use crate::commands::resp;
 use crate::commands::{
     CommandType, basic_command::BasicCommand, list_command::ListCommand,
-    stream_command::StreamCommand,
+    stream_command::StreamCommand, transaction_command::TransactionCommand,
 };
-use crate::redis_state::RedisState;
+use crate::redis_state::{Client, RedisState};
 
 use std::{
     io::{Read, Write},
@@ -29,7 +29,9 @@ fn main() {
         match stream {
             Ok(_stream) => {
                 println!("accepted new connection");
-                thread::spawn(move || handle_connection(client_id, _stream, state_clone));
+                thread::spawn(move || {
+                    handle_connection(Client::build(client_id), _stream, state_clone)
+                });
             }
             Err(e) => {
                 println!("error: {}", e);
@@ -38,7 +40,7 @@ fn main() {
     }
 }
 
-fn handle_connection(client_id: usize, mut stream: TcpStream, state: Arc<Mutex<RedisState>>) {
+fn handle_connection(mut client: Client, mut stream: TcpStream, state: Arc<Mutex<RedisState>>) {
     let mut buf = [0; 1024];
     loop {
         let bytes_read = stream.read(&mut buf).expect("Failed to read");
@@ -50,7 +52,8 @@ fn handle_connection(client_id: usize, mut stream: TcpStream, state: Arc<Mutex<R
         let message = String::from_utf8_lossy(&buf[..bytes_read]);
 
         let command = resp_decode(message.to_string()).expect("Error: while decoding");
-        let response = commands::execute_command(client_id, command, Arc::clone(&state))
+
+        let response = commands::execute_command(&mut client, command, Arc::clone(&state))
             .unwrap_or_else(resp::encode::error_message);
 
         println!("message: {message:#?}");
@@ -121,9 +124,11 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
                 timeout: Some(timeout),
             })
         }
-        ("INCR", 1) => CommandType::Basic(BasicCommand::Incr {
+        ("INCR", 1) => CommandType::Transaction(TransactionCommand::Incr {
             key: args[0].to_string(),
         }),
+
+        ("MULTI", 0) => CommandType::Transaction(TransactionCommand::Multi),
         ("LLEN", 1) => CommandType::List(ListCommand::Llen {
             key: args[0].to_string(),
         }),

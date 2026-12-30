@@ -1,6 +1,6 @@
 use crate::commands::resp;
 use crate::errors::CommandExecutionError;
-use crate::redis_state::{RedisState, ValueType};
+use crate::redis_state::{Client, RedisState, ValueType};
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -21,16 +21,13 @@ pub(crate) enum BasicCommand {
         value: String,
         timeout: Option<u64>,
     },
-    Incr {
-        key: String,
-    },
     Get {
         key: String,
     },
 }
 
 pub(crate) fn execute_basic_command(
-    _client_id: usize,
+    _client: &mut Client,
     command: BasicCommand,
     state: Arc<Mutex<RedisState>>,
 ) -> Result<String, CommandExecutionError> {
@@ -54,10 +51,6 @@ pub(crate) fn execute_basic_command(
                 state.lock().unwrap().store.set(key, value, timeout)?;
                 resp::encode::simple_string("OK")
             }
-            BasicCommand::Incr { key } => {
-                resp::encode::integer(state.lock().unwrap().store.incr(&key)?)
-            }
-
             BasicCommand::Type { key } => {
                 let mut store_guard = state.lock().unwrap();
                 resp::encode::simple_string(store_guard.store.get_value_type(&key))

@@ -1,4 +1,7 @@
-use crate::{commands::resp::encode::integer, errors::CommandExecutionError};
+use crate::{
+    commands::{CommandType, resp::encode::integer},
+    errors::CommandExecutionError,
+};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
@@ -17,6 +20,42 @@ impl RedisState {
 pub(crate) struct RedisState {
     pub(crate) store: Store,
     pub(crate) blpop_queue: HashMap<String, VecDeque<usize>>,
+}
+
+pub(crate) struct Client {
+    pub(crate) id: usize,
+    in_transaction: bool,
+    command_in_queue: VecDeque<CommandType>,
+}
+
+impl Client {
+    pub(crate) fn build(id: usize) -> Self {
+        Self {
+            id,
+            in_transaction: false,
+            command_in_queue: VecDeque::new(),
+        }
+    }
+
+    pub(crate) fn is_in_transaction(&self) -> bool {
+        self.in_transaction
+    }
+
+    pub(crate) fn switch_transaction_on(&mut self) -> () {
+        self.in_transaction = true;
+    }
+
+    pub(crate) fn switch_transaction_off(&mut self) -> () {
+        self.in_transaction = false;
+    }
+
+    pub(crate) fn push_command(&mut self, command: CommandType) -> () {
+        if !self.is_in_transaction() {
+            panic!("Should be in transaction more");
+        }
+
+        self.command_in_queue.push_back(command);
+    }
 }
 
 #[derive(Debug)]

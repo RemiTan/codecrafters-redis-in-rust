@@ -1,6 +1,6 @@
 use crate::commands::resp;
 use crate::errors::CommandExecutionError;
-use crate::redis_state::{RedisState, ValueType};
+use crate::redis_state::{Client, RedisState, ValueType};
 
 use std::cmp::min;
 use std::{
@@ -37,7 +37,7 @@ pub(crate) enum ListCommand {
 }
 
 pub(crate) fn execute_list_command(
-    client_id: usize,
+    client: &mut Client,
     command: ListCommand,
     state: Arc<Mutex<RedisState>>,
 ) -> Result<String, CommandExecutionError> {
@@ -93,7 +93,7 @@ pub(crate) fn execute_list_command(
                     .blpop_queue
                     .entry(key.clone())
                     .or_default()
-                    .push_back(client_id);
+                    .push_back(client.id);
 
                 let timeout = (timeout * 1000.0) as u64;
                 let timeout = if timeout > 0 {
@@ -117,7 +117,7 @@ pub(crate) fn execute_list_command(
                         .iter()
                         .next()
                         .unwrap()
-                        != &client_id
+                        != &client.id
                     {
                         continue;
                     }
@@ -134,7 +134,7 @@ pub(crate) fn execute_list_command(
                     .blpop_queue
                     .get_mut(&key)
                     .unwrap()
-                    .retain(|x| x != &client_id);
+                    .retain(|x| x != &client.id);
                 result
             }
 
