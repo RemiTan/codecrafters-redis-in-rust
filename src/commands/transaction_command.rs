@@ -45,7 +45,10 @@ pub(crate) fn execute_transaction_command(
                 let queue = client.flush_out_transaction();
                 let mut output = Vec::new();
                 for command in queue {
-                    output.push(execute_command(client, command, Arc::clone(&state))?);
+                    output.push(
+                        execute_command(client, command, Arc::clone(&state))
+                            .unwrap_or_else(resp::encode::error_message),
+                    );
                 }
 
                 resp::encode::exec_array(output.iter())
