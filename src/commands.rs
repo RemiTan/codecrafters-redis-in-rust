@@ -14,6 +14,7 @@ use crate::redis_state::{Client, RedisState};
 
 use std::sync::{Arc, Mutex};
 
+#[derive(Debug)]
 pub(crate) enum CommandType {
     Basic(BasicCommand),
     List(ListCommand),

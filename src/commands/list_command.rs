@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Debug)]
 pub(crate) enum ListCommand {
     Llen {
         key: String,

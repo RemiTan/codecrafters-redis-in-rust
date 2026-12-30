@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Debug)]
 pub(crate) enum TransactionCommand {
     Incr { key: String },
     Multi,
@@ -25,19 +26,21 @@ pub(crate) fn execute_transaction_command(
                 resp::encode::integer(state.lock().unwrap().store.incr(&key)?)
             }
             TransactionCommand::Multi => {
-                client.switch_transaction_on();
+                client.start_transaction();
                 resp::encode::simple_string("OK")
             }
             TransactionCommand::Exec => {
                 if !client.is_in_transaction() {
                     return Err(CommandExecutionError::ExecWithoutMultiError);
                 }
-                client.switch_transaction_off();
 
-                // execute_command(client, command, state),
-                let result_transactions = Vec::new();
+                let queue = client.flush_out_transaction();
+                let mut output = Vec::new();
+                for command in queue {
+                    output.push(execute_command(client, command, Arc::clone(&state))?);
+                }
 
-                resp::encode::array(result_transactions.iter())
+                resp::encode::exec_array(output.iter())
             }
         }
     };

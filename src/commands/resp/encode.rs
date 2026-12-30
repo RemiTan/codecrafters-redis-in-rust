@@ -20,6 +20,14 @@ pub(crate) fn array<'a>(values: impl ExactSizeIterator<Item = &'a String>) -> St
     output
 }
 
+pub(crate) fn exec_array<'a>(values: impl ExactSizeIterator<Item = &'a String>) -> String {
+    let mut output = format!("*{}\r\n", values.len());
+    for value in values {
+        output += value
+    }
+    output
+}
+
 pub(crate) fn stream<'a>(events: impl Iterator<Item = &'a (String, VecDeque<String>)>) -> String {
     let mut output = String::new();
     let mut event_count = 0;

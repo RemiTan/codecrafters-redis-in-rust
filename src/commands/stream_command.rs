@@ -8,6 +8,8 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+
+#[derive(Debug)]
 pub(crate) enum StreamCommand {
     Xadd {
         stream_key: String,

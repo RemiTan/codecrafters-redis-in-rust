@@ -24,37 +24,37 @@ pub(crate) struct RedisState {
 
 pub(crate) struct Client {
     pub(crate) id: usize,
-    in_transaction: bool,
-    command_in_queue: VecDeque<CommandType>,
+    transaction_command_queue: Option<VecDeque<CommandType>>,
 }
 
 impl Client {
     pub(crate) fn build(id: usize) -> Self {
         Self {
             id,
-            in_transaction: false,
-            command_in_queue: VecDeque::new(),
+            transaction_command_queue: None,
         }
     }
 
     pub(crate) fn is_in_transaction(&self) -> bool {
-        self.in_transaction
+        self.transaction_command_queue.is_some()
     }
 
-    pub(crate) fn switch_transaction_on(&mut self) -> () {
-        self.in_transaction = true;
+    pub(crate) fn start_transaction(&mut self) -> () {
+        self.transaction_command_queue = Some(VecDeque::new());
     }
 
-    pub(crate) fn switch_transaction_off(&mut self) -> () {
-        self.in_transaction = false;
+    pub(crate) fn flush_out_transaction(&mut self) -> VecDeque<CommandType> {
+        if !self.is_in_transaction() {
+            panic!("Should be in transaction");
+        }
+        self.transaction_command_queue.take().unwrap()
     }
 
     pub(crate) fn push_command(&mut self, command: CommandType) -> () {
-        if !self.is_in_transaction() {
-            panic!("Should be in transaction more");
+        match &mut self.transaction_command_queue {
+            Some(queue) => queue.push_back(command),
+            None => panic!("Should be in transaction"),
         }
-
-        self.command_in_queue.push_back(command);
     }
 }
 
