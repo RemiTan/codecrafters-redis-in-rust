@@ -132,7 +132,10 @@ impl Store {
 
         match &mut stored_value.value {
             ValueType::String(s) => {
-                let integer = s.parse::<i64>().unwrap() + 1;
+                let integer = s
+                    .parse::<i64>()
+                    .map_err(|_| CommandExecutionError::InvalidInteger)?
+                    + 1;
                 stored_value.value = ValueType::String(integer.to_string());
                 Ok(integer.to_string())
             }

@@ -26,6 +26,7 @@ pub(crate) enum CommandExecutionError {
     WrongType,
     InvalidStreamIdMustBeGreaterLastEvent,
     InvalidStreamIdValue,
+    InvalidInteger,
     MissingKey,
 }
 
@@ -42,6 +43,9 @@ impl fmt::Display for CommandExecutionError {
             ),
             Self::InvalidStreamIdValue => {
                 write!(f, "ERR The ID specified in XADD must be greater than 0-0")
+            }
+            Self::InvalidInteger => {
+                write!(f, "ERR value is not an integer or out of range")
             }
             Self::MissingKey => {
                 write!(f, "MISSING The provided key does not exist.")
