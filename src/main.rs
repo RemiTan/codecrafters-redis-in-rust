@@ -445,6 +445,7 @@ fn execute_command(
 
                 let mut output = format!("*{}\r\n", stream_key_id_pairs.len());
                 for (stream_key, id) in stream_key_id_pairs {
+                    let mut filter_old_events: Option<Vec<String>> = None;
                     loop {
                         let state_guard = state.lock().unwrap();
                         if timeout.is_some_and(|t| Instant::now() >= t) {
@@ -461,16 +462,41 @@ fn execute_command(
                             }
                         };
 
+                        if id == "$" && filter_old_events.is_none() {
+                            filter_old_events = match &stored_value.value {
+                                ValueType::Stream(events) => {
+                                    Some(events.iter().map(|(id, _)| id.to_string()).collect())
+                                }
+                                _ => return Err(CommandExecutionError::WrongType),
+                            };
+                        }
+
                         output += &match &stored_value.value {
                             ValueType::Stream(events)
                                 if blocking
-                                    && events.iter().filter(|event| event.0 > id).count() == 0 =>
+                                    && events
+                                        .iter()
+                                        .filter(|event| {
+                                            event.0 > id
+                                                && (filter_old_events.is_none()
+                                                    || filter_old_events
+                                                        .as_ref()
+                                                        .is_some_and(|l| !l.contains(&event.0)))
+                                        })
+                                        .count()
+                                        == 0 =>
                             {
                                 continue;
                             }
                             ValueType::Stream(events) => resp_encode::stream_with_stream_key(
                                 &stream_key,
-                                events.iter().filter(|event| event.0 > id || id == "$"),
+                                events.iter().filter(|event| {
+                                    event.0 > id
+                                        && (filter_old_events.is_none()
+                                            || filter_old_events
+                                                .as_ref()
+                                                .is_some_and(|l| !l.contains(&event.0)))
+                                }),
                             ),
                             _ => return Err(CommandExecutionError::WrongType),
                         };
