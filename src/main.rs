@@ -470,7 +470,7 @@ fn execute_command(
                             }
                             ValueType::Stream(events) => resp_encode::stream_with_stream_key(
                                 &stream_key,
-                                events.iter().filter(|event| event.0 > id),
+                                events.iter().filter(|event| event.0 > id || id == "$"),
                             ),
                             _ => return Err(CommandExecutionError::WrongType),
                         };
