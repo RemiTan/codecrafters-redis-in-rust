@@ -35,7 +35,9 @@ pub(crate) fn execute_transaction_command(
                 client.switch_transaction_off();
 
                 // execute_command(client, command, state),
-                resp::encode::null_array()
+                let result_transactions = Vec::new();
+
+                resp::encode::array(result_transactions.iter())
             }
         }
     };
