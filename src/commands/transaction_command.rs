@@ -1,6 +1,6 @@
 use crate::commands::{execute_command, resp};
 use crate::errors::CommandExecutionError;
-use crate::redis_state::{Client, RedisState, ValueType};
+use crate::redis_state::{Client, RedisState, StoredValue, ValueType};
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -34,7 +34,7 @@ pub(crate) fn execute_transaction_command(
 
                 let state_guard = state.lock().unwrap();
                 let stored_value = state_guard.store.get_stored_value(&key)?;
-                client.watch_key(key, stored_value.cloned());
+                client.add_key_to_watch(key, stored_value.cloned());
                 resp::encode::simple_string("OK")
             }
             TransactionCommand::Multi => {
@@ -52,9 +52,20 @@ pub(crate) fn execute_transaction_command(
                 if !client.is_in_transaction() {
                     return Err(CommandExecutionError::ExecWithoutMultiError);
                 }
-
                 let queue = client.flush_out_transaction();
+
+                if !client.is_watch_keys_empty() {
+                    let watch_keys = client.flush_out_watch_keys();
+                    let state_guard = state.lock().unwrap();
+                    for (key, value) in watch_keys {
+                        if value.as_ref() != state_guard.store.get_stored_value(&key)? {
+                            return Ok(resp::encode::null_array());
+                        }
+                    }
+                }
+
                 let mut output = Vec::new();
+
                 for command in queue {
                     output.push(
                         execute_command(client, command, Arc::clone(&state))

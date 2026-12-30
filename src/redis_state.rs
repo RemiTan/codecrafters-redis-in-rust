@@ -25,7 +25,7 @@ pub(crate) struct RedisState {
 pub(crate) struct Client {
     pub(crate) id: usize,
     transaction_command_queue: Option<VecDeque<CommandType>>,
-    watch_keys: HashMap<String, Option<StoredValue>>,
+    watch_keys: Option<VecDeque<(String, Option<StoredValue>)>>,
 }
 
 impl Client {
@@ -33,7 +33,7 @@ impl Client {
         Self {
             id,
             transaction_command_queue: None,
-            watch_keys: HashMap::new(),
+            watch_keys: None,
         }
     }
 
@@ -43,10 +43,6 @@ impl Client {
 
     pub(crate) fn start_transaction(&mut self) {
         self.transaction_command_queue = Some(VecDeque::new());
-    }
-
-    pub(crate) fn watch_key(&mut self, key: String, value: Option<StoredValue>) {
-        self.watch_keys.insert(key, value);
     }
 
     pub(crate) fn flush_out_transaction(&mut self) -> VecDeque<CommandType> {
@@ -62,34 +58,31 @@ impl Client {
             None => panic!("Should be in transaction"),
         }
     }
-}
 
-#[derive(Debug, Clone)]
-pub struct StoredValue {
-    value: ValueType,
-    expire_at: Option<Instant>,
-}
-
-impl StoredValue {
-    pub fn new(value: ValueType, timeout: Option<u64>) -> Self {
-        let expire_at: Option<Instant> = timeout.map(|v| Instant::now() + Duration::from_millis(v));
-        Self { value, expire_at }
+    pub(crate) fn is_watch_keys_empty(&self) -> bool {
+        self.watch_keys.is_none()
     }
 
-    pub fn has_expired(&self) -> bool {
-        self.expire_at
-            .is_some_and(|expire_at| expire_at <= Instant::now())
+    pub(crate) fn add_key_to_watch(&mut self, key: String, value: Option<StoredValue>) {
+        if self.is_watch_keys_empty() {
+            self.watch_keys = Some(VecDeque::new());
+        }
+
+        if let Some(watch_keys) = &mut self.watch_keys {
+            watch_keys.push_back((key, value));
+        }
+    }
+
+    pub(crate) fn flush_out_watch_keys(&mut self) -> VecDeque<(String, Option<StoredValue>)> {
+        if self.is_watch_keys_empty() {
+            panic!("watch_keys should not be empty");
+        }
+
+        self.watch_keys.take().unwrap()
     }
 }
 
 type Events = VecDeque<(String, VecDeque<String>)>;
-
-#[derive(Debug, Clone)]
-pub(crate) enum ValueType {
-    String(String),
-    List(VecDeque<String>),
-    Stream(Events),
-}
 
 #[derive(Debug)]
 pub struct Store {
@@ -228,5 +221,30 @@ impl Store {
             Some(stored_value) => Ok(Some(stored_value)),
             None => Ok(None),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredValue {
+    value: ValueType,
+    expire_at: Option<Instant>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ValueType {
+    String(String),
+    List(VecDeque<String>),
+    Stream(Events),
+}
+
+impl StoredValue {
+    pub fn new(value: ValueType, timeout: Option<u64>) -> Self {
+        let expire_at: Option<Instant> = timeout.map(|v| Instant::now() + Duration::from_millis(v));
+        Self { value, expire_at }
+    }
+
+    pub fn has_expired(&self) -> bool {
+        self.expire_at
+            .is_some_and(|expire_at| expire_at <= Instant::now())
     }
 }
