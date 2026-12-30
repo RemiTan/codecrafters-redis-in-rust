@@ -13,6 +13,7 @@ pub(crate) enum TransactionCommand {
     Incr { key: String },
     Multi,
     Exec,
+    Discard,
 }
 
 pub(crate) fn execute_transaction_command(
@@ -27,6 +28,13 @@ pub(crate) fn execute_transaction_command(
             }
             TransactionCommand::Multi => {
                 client.start_transaction();
+                resp::encode::simple_string("OK")
+            }
+            TransactionCommand::Discard => {
+                if !client.is_in_transaction() {
+                    return Err(CommandExecutionError::DiscardWithoutMultiError);
+                }
+                client.flush_out_transaction();
                 resp::encode::simple_string("OK")
             }
             TransactionCommand::Exec => {

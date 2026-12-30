@@ -28,6 +28,7 @@ pub(crate) enum CommandExecutionError {
     InvalidStreamIdValue,
     InvalidInteger,
     ExecWithoutMultiError,
+    DiscardWithoutMultiError,
     MissingKey,
 }
 
@@ -50,6 +51,9 @@ impl fmt::Display for CommandExecutionError {
             }
             Self::ExecWithoutMultiError => {
                 write!(f, "ERR EXEC without MULTI")
+            }
+            Self::DiscardWithoutMultiError => {
+                write!(f, "ERR DISCARD without MULTI")
             }
             Self::MissingKey => {
                 write!(f, "MISSING The provided key does not exist.")

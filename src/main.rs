@@ -54,8 +54,11 @@ fn handle_connection(mut client: Client, mut stream: TcpStream, state: Arc<Mutex
         let command = resp_decode(message.to_string()).expect("Error: while decoding");
 
         let response = if client.is_in_transaction()
-            && !matches!(command, CommandType::Transaction(TransactionCommand::Exec))
-        {
+            && !matches!(
+                command,
+                CommandType::Transaction(TransactionCommand::Exec)
+                    | CommandType::Transaction(TransactionCommand::Discard)
+            ) {
             client.push_command(command);
             resp::encode::simple_string("QUEUED")
         } else {
@@ -137,6 +140,7 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
 
         ("MULTI", 0) => CommandType::Transaction(TransactionCommand::Multi),
         ("EXEC", 0) => CommandType::Transaction(TransactionCommand::Exec),
+        ("DISCARD", 0) => CommandType::Transaction(TransactionCommand::Discard),
         ("LLEN", 1) => CommandType::List(ListCommand::Llen {
             key: args[0].to_string(),
         }),
