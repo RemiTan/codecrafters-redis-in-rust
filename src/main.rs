@@ -58,6 +58,7 @@ fn handle_connection(mut client: Client, mut stream: TcpStream, state: Arc<Mutex
                 command,
                 CommandType::Transaction(TransactionCommand::Exec)
                     | CommandType::Transaction(TransactionCommand::Discard)
+                    | CommandType::Transaction(TransactionCommand::Watch { .. })
             ) {
             client.push_command(command);
             resp::encode::simple_string("QUEUED")

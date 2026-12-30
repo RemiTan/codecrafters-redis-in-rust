@@ -28,6 +28,10 @@ pub(crate) fn execute_transaction_command(
                 resp::encode::integer(state.lock().unwrap().store.incr(&key)?)
             }
             TransactionCommand::Watch { key } => {
+                if client.is_in_transaction() {
+                    return Err(CommandExecutionError::WatchAfterMultiError);
+                }
+
                 let state_guard = state.lock().unwrap();
                 let stored_value = state_guard.store.get_stored_value(&key)?;
                 client.watch_key(key, stored_value.cloned());

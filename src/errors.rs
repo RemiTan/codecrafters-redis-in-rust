@@ -29,6 +29,7 @@ pub(crate) enum CommandExecutionError {
     InvalidInteger,
     ExecWithoutMultiError,
     DiscardWithoutMultiError,
+    WatchAfterMultiError,
     MissingKey,
 }
 
@@ -54,6 +55,9 @@ impl fmt::Display for CommandExecutionError {
             }
             Self::DiscardWithoutMultiError => {
                 write!(f, "ERR DISCARD without MULTI")
+            }
+            Self::WatchAfterMultiError => {
+                write!(f, "ERR WATCH inside MULTI is not allowed")
             }
             Self::MissingKey => {
                 write!(f, "MISSING The provided key does not exist.")
