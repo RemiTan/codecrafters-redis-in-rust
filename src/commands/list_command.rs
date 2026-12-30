@@ -1,6 +1,6 @@
 use crate::commands::resp;
 use crate::errors::CommandExecutionError;
-use crate::redis_state::{RedisState, StoredValue, ValueType};
+use crate::redis_state::{RedisState, ValueType};
 
 use std::cmp::min;
 use std::{
@@ -27,71 +27,44 @@ pub(crate) fn execute_list_command(
         match command {
             ListCommand::Rpush(key, values) => {
                 let mut state_guard = state.lock().unwrap();
-                let stored_value = state_guard.store.entry(key).or_insert_with(|| StoredValue {
-                    value: ValueType::List(VecDeque::new()),
-                    expire_at: None,
-                });
-                match &mut stored_value.value {
-                    ValueType::List(list) => {
-                        for v in values {
-                            list.push_back(v);
-                        }
-                        resp::encode::integer(list.len() as i64)
-                    }
-                    _ => return Err(CommandExecutionError::WrongType),
+                let list = state_guard.store.get_mut_list(&key)?;
+                for v in values {
+                    list.push_back(v);
                 }
+                resp::encode::integer(list.len() as i64)
             }
             ListCommand::Lpush(key, values) => {
                 let mut state_guard = state.lock().unwrap();
-                let stored_value = state_guard.store.entry(key).or_insert_with(|| StoredValue {
-                    value: ValueType::List(VecDeque::new()),
-                    expire_at: None,
-                });
-                match &mut stored_value.value {
-                    ValueType::List(list) => {
-                        for v in values {
-                            list.push_front(v);
-                        }
-                        resp::encode::integer(list.len() as i64)
-                    }
-                    _ => return Err(CommandExecutionError::WrongType),
+                let list = state_guard.store.get_mut_list(&key)?;
+                for v in values {
+                    list.push_front(v);
                 }
+                resp::encode::integer(list.len() as i64)
             }
             ListCommand::Llen(key) => {
                 let state_guard = state.lock().unwrap();
-                let stored_value = match state_guard.store.get(&key) {
-                    Some(value) => value,
-                    None => break 'block_match resp::encode::integer(0),
-                };
-
-                match &stored_value.value {
-                    ValueType::List(list) => resp::encode::integer(list.len()),
-                    _ => return Err(CommandExecutionError::WrongType),
+                match state_guard.store.get_list(&key)? {
+                    Some(list) => resp::encode::integer(list.len()),
+                    None => resp::encode::integer(0),
                 }
             }
             ListCommand::Lpop(key, count) => {
                 let mut state_guard = state.lock().unwrap();
-                let stored_value = match state_guard.store.get_mut(&key) {
-                    Some(value) => value,
-                    None => break 'block_match resp::encode::null_bulk_string(),
-                };
-                match &mut stored_value.value {
-                    ValueType::List(list) => {
-                        let mut return_array = Vec::new();
-                        for _ in 0..count {
-                            if let Some(element) = list.pop_front() {
-                                return_array.push(element);
-                            } else {
-                                break;
-                            }
-                        }
-                        if count == 1 {
-                            resp::encode::bulk_string(&return_array[0])
-                        } else {
-                            resp::encode::array(return_array.iter())
-                        }
+                let list = state_guard.store.get_mut_list(&key)?;
+
+                let mut return_array = Vec::new();
+                for _ in 0..count {
+                    if let Some(element) = list.pop_front() {
+                        return_array.push(element);
+                    } else {
+                        break;
                     }
-                    _ => return Err(CommandExecutionError::WrongType),
+                }
+
+                if count == 1 {
+                    resp::encode::bulk_string(&return_array[0])
+                } else {
+                    resp::encode::array(return_array.iter())
                 }
             }
 
@@ -131,20 +104,9 @@ pub(crate) fn execute_list_command(
                         continue;
                     }
 
-                    let stored_value = match state_guard.store.get_mut(&key) {
-                        Some(value) => value,
-                        None => {
-                            continue;
-                        }
-                    };
+                    let list = state_guard.store.get_mut_list(&key)?;
 
-                    let element = match &mut stored_value.value {
-                        ValueType::List(list) => list.pop_front(),
-                        _ => return Err(CommandExecutionError::WrongType),
-                    };
-
-                    if let Some(element) = element {
-                        println!("found an element");
+                    if let Some(element) = list.pop_front() {
                         break resp::encode::array([key.clone(), element].iter());
                     }
                 };
@@ -161,7 +123,8 @@ pub(crate) fn execute_list_command(
             ListCommand::Lrange(key, start, end) => {
                 let state_guard = state.lock().unwrap();
                 println!("store: {:?}", state_guard.store);
-                let stored_value = match state_guard.store.get(&key) {
+
+                let list = match state_guard.store.get_list(&key)? {
                     Some(value) => value,
                     None => {
                         println!("I am in the block");
@@ -169,38 +132,33 @@ pub(crate) fn execute_list_command(
                     }
                 };
 
-                match &stored_value.value {
-                    ValueType::List(list) => {
-                        let end: usize = if end < 0 {
-                            if end.unsigned_abs() > list.len() {
-                                0
-                            } else {
-                                (list.len() as isize + end).unsigned_abs()
-                            }
-                        } else {
-                            end as usize
-                        };
-
-                        let start: usize = if start < 0 {
-                            if start.unsigned_abs() > list.len() {
-                                0
-                            } else {
-                                (list.len() as isize + start).unsigned_abs()
-                            }
-                        } else {
-                            start as usize
-                        };
-
-                        let end = min(end, list.len() - 1);
-
-                        if start >= end {
-                            break 'block_match resp::encode::array(std::iter::empty());
-                        }
-
-                        resp::encode::array(list.range(start..=end))
+                let end: usize = if end < 0 {
+                    if end.unsigned_abs() > list.len() {
+                        0
+                    } else {
+                        (list.len() as isize + end).unsigned_abs()
                     }
-                    _ => return Err(CommandExecutionError::WrongType),
+                } else {
+                    end as usize
+                };
+
+                let start: usize = if start < 0 {
+                    if start.unsigned_abs() > list.len() {
+                        0
+                    } else {
+                        (list.len() as isize + start).unsigned_abs()
+                    }
+                } else {
+                    start as usize
+                };
+
+                let end = min(end, list.len() - 1);
+
+                if start >= end {
+                    break 'block_match resp::encode::array(std::iter::empty());
                 }
+
+                resp::encode::array(list.range(start..=end))
             }
         }
     };

@@ -63,6 +63,7 @@ fn handle_connection(client_id: usize, mut stream: TcpStream, state: Arc<Mutex<R
     }
 }
 
+//TODO(R): refacto and move to respective command
 fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
     let mut input = input.split("\r\n");
 
