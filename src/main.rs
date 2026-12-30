@@ -53,8 +53,15 @@ fn handle_connection(mut client: Client, mut stream: TcpStream, state: Arc<Mutex
 
         let command = resp_decode(message.to_string()).expect("Error: while decoding");
 
-        let response = commands::execute_command(&mut client, command, Arc::clone(&state))
-            .unwrap_or_else(resp::encode::error_message);
+        let response = if client.is_in_transaction()
+            && !matches!(command, CommandType::Transaction(TransactionCommand::Exec))
+        {
+            client.push_command(command);
+            resp::encode::simple_string("QUEUED")
+        } else {
+            commands::execute_command(&mut client, command, Arc::clone(&state))
+                .unwrap_or_else(resp::encode::error_message)
+        };
 
         println!("message: {message:#?}");
         println!("response: {response:#?}");
