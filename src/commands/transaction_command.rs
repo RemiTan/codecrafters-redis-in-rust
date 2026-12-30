@@ -14,6 +14,7 @@ pub(crate) enum TransactionCommand {
     Multi,
     Exec,
     Discard,
+    Watch { key: String },
 }
 
 pub(crate) fn execute_transaction_command(
@@ -25,6 +26,12 @@ pub(crate) fn execute_transaction_command(
         match command {
             TransactionCommand::Incr { key } => {
                 resp::encode::integer(state.lock().unwrap().store.incr(&key)?)
+            }
+            TransactionCommand::Watch { key } => {
+                let state_guard = state.lock().unwrap();
+                let stored_value = state_guard.store.get_stored_value(&key)?;
+                client.watch_key(key, stored_value.cloned());
+                resp::encode::simple_string("OK")
             }
             TransactionCommand::Multi => {
                 client.start_transaction();

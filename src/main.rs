@@ -138,6 +138,9 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
             key: args[0].to_string(),
         }),
 
+        ("WATCH", 1) => CommandType::Transaction(TransactionCommand::Watch {
+            key: args[0].to_string(),
+        }),
         ("MULTI", 0) => CommandType::Transaction(TransactionCommand::Multi),
         ("EXEC", 0) => CommandType::Transaction(TransactionCommand::Exec),
         ("DISCARD", 0) => CommandType::Transaction(TransactionCommand::Discard),

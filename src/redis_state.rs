@@ -25,6 +25,7 @@ pub(crate) struct RedisState {
 pub(crate) struct Client {
     pub(crate) id: usize,
     transaction_command_queue: Option<VecDeque<CommandType>>,
+    watch_keys: HashMap<String, Option<StoredValue>>,
 }
 
 impl Client {
@@ -32,6 +33,7 @@ impl Client {
         Self {
             id,
             transaction_command_queue: None,
+            watch_keys: HashMap::new(),
         }
     }
 
@@ -39,8 +41,12 @@ impl Client {
         self.transaction_command_queue.is_some()
     }
 
-    pub(crate) fn start_transaction(&mut self) -> () {
+    pub(crate) fn start_transaction(&mut self) {
         self.transaction_command_queue = Some(VecDeque::new());
+    }
+
+    pub(crate) fn watch_key(&mut self, key: String, value: Option<StoredValue>) {
+        self.watch_keys.insert(key, value);
     }
 
     pub(crate) fn flush_out_transaction(&mut self) -> VecDeque<CommandType> {
@@ -50,7 +56,7 @@ impl Client {
         self.transaction_command_queue.take().unwrap()
     }
 
-    pub(crate) fn push_command(&mut self, command: CommandType) -> () {
+    pub(crate) fn push_command(&mut self, command: CommandType) {
         match &mut self.transaction_command_queue {
             Some(queue) => queue.push_back(command),
             None => panic!("Should be in transaction"),
@@ -58,8 +64,8 @@ impl Client {
     }
 }
 
-#[derive(Debug)]
-struct StoredValue {
+#[derive(Debug, Clone)]
+pub struct StoredValue {
     value: ValueType,
     expire_at: Option<Instant>,
 }
@@ -78,7 +84,7 @@ impl StoredValue {
 
 type Events = VecDeque<(String, VecDeque<String>)>;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum ValueType {
     String(String),
     List(VecDeque<String>),
@@ -212,6 +218,15 @@ impl Store {
             },
 
             None => "none",
+        }
+    }
+    pub(crate) fn get_stored_value(
+        &self,
+        key: &str,
+    ) -> Result<Option<&StoredValue>, CommandExecutionError> {
+        match self.hash_map.get(key) {
+            Some(stored_value) => Ok(Some(stored_value)),
+            None => Ok(None),
         }
     }
 }
