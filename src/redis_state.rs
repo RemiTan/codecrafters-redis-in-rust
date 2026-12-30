@@ -21,7 +21,7 @@ pub(crate) struct RedisState {
 
 #[derive(Debug)]
 struct StoredValue {
-    pub(crate) value: ValueType,
+    value: ValueType,
     expire_at: Option<Instant>,
 }
 

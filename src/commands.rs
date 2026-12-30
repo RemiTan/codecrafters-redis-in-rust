@@ -10,16 +10,7 @@ use crate::commands::stream_command::{StreamCommand, execute_stream_command};
 use crate::errors::CommandExecutionError;
 use crate::redis_state::RedisState;
 
-use std::{
-    cmp::min,
-    collections::{HashMap, VecDeque},
-    fmt,
-    io::{Read, Write},
-    net::{TcpListener, TcpStream},
-    sync::{Arc, Mutex},
-    thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
+use std::sync::{Arc, Mutex};
 
 pub(crate) enum CommandType {
     Basic(BasicCommand),

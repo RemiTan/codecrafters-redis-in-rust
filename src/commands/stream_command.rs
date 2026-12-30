@@ -8,12 +8,23 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-
 pub(crate) enum StreamCommand {
-    Xadd(String, String, VecDeque<String>),
-    Xrange(String, String, String),
-    Xread(VecDeque<(String, String)>, Option<u64>),
+    Xadd {
+        stream_key: String,
+        id: String,
+        key_values: VecDeque<String>,
+    },
+    Xrange {
+        stream_key: String,
+        start: String,
+        end: String,
+    },
+    Xread {
+        stream_key_id_pairs: VecDeque<(String, String)>,
+        blocking_timeout: Option<u64>,
+    },
 }
+
 pub(crate) fn execute_stream_command(
     _client_id: usize,
     command: StreamCommand,
@@ -21,7 +32,11 @@ pub(crate) fn execute_stream_command(
 ) -> Result<String, CommandExecutionError> {
     let result = 'block_match: {
         match command {
-            StreamCommand::Xadd(stream_key, id, key_values) => {
+            StreamCommand::Xadd {
+                stream_key,
+                id,
+                key_values,
+            } => {
                 let mut state_guard = state.lock().unwrap();
                 let events = state_guard.store.get_mut_stream(&stream_key)?;
 
@@ -85,7 +100,11 @@ pub(crate) fn execute_stream_command(
                 resp::encode::bulk_string(&id)
             }
 
-            StreamCommand::Xrange(stream_key, start, end) => {
+            StreamCommand::Xrange {
+                stream_key,
+                start,
+                end,
+            } => {
                 let state_guard = state.lock().unwrap();
                 let events = match state_guard.store.get_stream(&stream_key)? {
                     Some(events) => events,
@@ -97,7 +116,10 @@ pub(crate) fn execute_stream_command(
                 }))
             }
 
-            StreamCommand::Xread(stream_key_id_pairs, blocking_timeout) => {
+            StreamCommand::Xread {
+                stream_key_id_pairs,
+                blocking_timeout,
+            } => {
                 let blocking = blocking_timeout.is_some();
                 let timeout = if blocking_timeout.is_some_and(|t| t > 0) {
                     Some(Instant::now() + Duration::from_millis(blocking_timeout.unwrap()))

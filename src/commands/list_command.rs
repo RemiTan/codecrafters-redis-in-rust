@@ -10,12 +10,30 @@ use std::{
 };
 
 pub(crate) enum ListCommand {
-    Llen(String),
-    Rpush(String, Vec<String>),
-    Lpush(String, Vec<String>),
-    Lpop(String, usize),
-    Blpop(String, f64),
-    Lrange(String, isize, isize),
+    Llen {
+        key: String,
+    },
+    Rpush {
+        key: String,
+        values: Vec<String>,
+    },
+    Lpush {
+        key: String,
+        values: Vec<String>,
+    },
+    Lpop {
+        key: String,
+        count: usize,
+    },
+    Blpop {
+        key: String,
+        timeout: f64,
+    },
+    Lrange {
+        key: String,
+        start: isize,
+        end: isize,
+    },
 }
 
 pub(crate) fn execute_list_command(
@@ -25,7 +43,7 @@ pub(crate) fn execute_list_command(
 ) -> Result<String, CommandExecutionError> {
     let result = 'block_match: {
         match command {
-            ListCommand::Rpush(key, values) => {
+            ListCommand::Rpush { key, values } => {
                 let mut state_guard = state.lock().unwrap();
                 let list = state_guard.store.get_mut_list(&key)?;
                 for v in values {
@@ -33,7 +51,7 @@ pub(crate) fn execute_list_command(
                 }
                 resp::encode::integer(list.len() as i64)
             }
-            ListCommand::Lpush(key, values) => {
+            ListCommand::Lpush { key, values } => {
                 let mut state_guard = state.lock().unwrap();
                 let list = state_guard.store.get_mut_list(&key)?;
                 for v in values {
@@ -41,14 +59,14 @@ pub(crate) fn execute_list_command(
                 }
                 resp::encode::integer(list.len() as i64)
             }
-            ListCommand::Llen(key) => {
+            ListCommand::Llen { key } => {
                 let state_guard = state.lock().unwrap();
                 match state_guard.store.get_list(&key)? {
                     Some(list) => resp::encode::integer(list.len()),
                     None => resp::encode::integer(0),
                 }
             }
-            ListCommand::Lpop(key, count) => {
+            ListCommand::Lpop { key, count } => {
                 let mut state_guard = state.lock().unwrap();
                 let list = state_guard.store.get_mut_list(&key)?;
 
@@ -68,7 +86,7 @@ pub(crate) fn execute_list_command(
                 }
             }
 
-            ListCommand::Blpop(key, timeout) => {
+            ListCommand::Blpop { key, timeout } => {
                 state
                     .lock()
                     .unwrap()
@@ -120,7 +138,7 @@ pub(crate) fn execute_list_command(
                 result
             }
 
-            ListCommand::Lrange(key, start, end) => {
+            ListCommand::Lrange { key, start, end } => {
                 let state_guard = state.lock().unwrap();
                 println!("store: {:?}", state_guard.store);
 

@@ -11,14 +11,10 @@ use crate::commands::{
 use crate::redis_state::RedisState;
 
 use std::{
-    cmp::min,
-    collections::{HashMap, VecDeque},
-    fmt,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 fn main() {
@@ -93,42 +89,44 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
     }
 
     let command = match (raw_command.to_uppercase().as_str(), args.len()) {
-        ("SET", 2) => CommandType::Basic(BasicCommand::Set(
-            args[0].to_string(),
-            args[1].to_string(),
-            None,
-        )),
+        ("SET", 2) => CommandType::Basic(BasicCommand::Set {
+            key: args[0].to_string(),
+            value: args[1].to_string(),
+            timeout: None,
+        }),
         ("SET", 4) => {
-            let mut value: u64 = args[3]
+            let mut timeout: u64 = args[3]
                 .parse()
                 .map_err(|_| errors::DecodeError::InvalidFormat)?;
 
-            value = match args[2].to_uppercase().as_str() {
-                "EX" => value * 1000,
-                "PX" => value,
+            timeout = match args[2].to_uppercase().as_str() {
+                "EX" => timeout * 1000,
+                "PX" => timeout,
                 _ => return Err(errors::DecodeError::InvalidArgument),
             };
 
-            CommandType::Basic(BasicCommand::Set(
-                args[0].to_string(),
-                args[1].to_string(),
-                Some(value),
-            ))
+            CommandType::Basic(BasicCommand::Set {
+                key: args[0].to_string(),
+                value: args[1].to_string(),
+                timeout: Some(timeout),
+            })
         }
-        ("LLEN", 1) => CommandType::List(ListCommand::Llen(args[0].to_string())),
+        ("LLEN", 1) => CommandType::List(ListCommand::Llen {
+            key: args[0].to_string(),
+        }),
         ("RPUSH", _args) if _args > 1 => {
             let mut args = args.iter();
             let key = args.next().unwrap().to_string();
             let values = args.map(|item| item.to_string()).collect();
 
-            CommandType::List(ListCommand::Rpush(key, values))
+            CommandType::List(ListCommand::Rpush { key, values })
         }
         ("LPUSH", _args) if _args > 1 => {
             let mut args = args.iter();
             let key = args.next().unwrap().to_string();
             let values = args.map(|item| item.to_string()).collect();
 
-            CommandType::List(ListCommand::Lpush(key, values))
+            CommandType::List(ListCommand::Lpush { key, values })
         }
         ("LPOP", 1..=2) => {
             let mut args = args.iter();
@@ -139,7 +137,7 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
                 None => 1,
             };
 
-            CommandType::List(ListCommand::Lpop(key, count))
+            CommandType::List(ListCommand::Lpop { key, count })
         }
         ("BLPOP", 2) => {
             let mut args = args.iter();
@@ -150,29 +148,33 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
                 .parse()
                 .map_err(|_| errors::DecodeError::InvalidFormat)?;
 
-            CommandType::List(ListCommand::Blpop(key, timeout))
+            CommandType::List(ListCommand::Blpop { key, timeout })
         }
-        ("LRANGE", 3) => CommandType::List(ListCommand::Lrange(
-            args[0].to_string(),
-            args[1]
+        ("LRANGE", 3) => CommandType::List(ListCommand::Lrange {
+            key: args[0].to_string(),
+            start: args[1]
                 .parse()
                 .map_err(|_| errors::DecodeError::InvalidFormat)?,
-            args[2]
+            end: args[2]
                 .parse()
                 .map_err(|_| errors::DecodeError::InvalidFormat)?,
-        )),
+        }),
         ("XADD", _args) if _args >= 4 => {
             let stream_key = args[0].to_string();
             let id = args[1].to_string();
             let key_values = args[2..].iter().map(|item| item.to_string()).collect();
 
-            CommandType::Stream(StreamCommand::Xadd(stream_key, id, key_values))
+            CommandType::Stream(StreamCommand::Xadd {
+                stream_key,
+                id,
+                key_values,
+            })
         }
-        ("XRANGE", 3) => CommandType::Stream(StreamCommand::Xrange(
-            args[0].to_string(),
-            args[1].to_string(),
-            args[2].to_string(),
-        )),
+        ("XRANGE", 3) => CommandType::Stream(StreamCommand::Xrange {
+            stream_key: args[0].to_string(),
+            start: args[1].to_string(),
+            end: args[2].to_string(),
+        }),
         ("XREAD", _args_count) if _args_count >= 3 && args[0].to_uppercase() == "STREAMS" => {
             let args = args[1..].to_vec();
 
@@ -186,7 +188,10 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
                 .map(|(key, id)| (key.to_string(), id.to_string()))
                 .collect();
 
-            CommandType::Stream(StreamCommand::Xread(stream_key_id_pairs, None))
+            CommandType::Stream(StreamCommand::Xread {
+                stream_key_id_pairs,
+                blocking_timeout: None,
+            })
         }
         ("XREAD", _args_count)
             if _args_count >= 3
@@ -210,11 +215,20 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
                 .map(|(key, id)| (key.to_string(), id.to_string()))
                 .collect();
 
-            CommandType::Stream(StreamCommand::Xread(stream_key_id_pairs, Some(timeout)))
+            CommandType::Stream(StreamCommand::Xread {
+                stream_key_id_pairs,
+                blocking_timeout: Some(timeout),
+            })
         }
-        ("GET", 1) => CommandType::Basic(BasicCommand::Get(args[0].to_string())),
-        ("TYPE", 1) => CommandType::Basic(BasicCommand::Type(args[0].to_string())),
-        ("ECHO", 1) => CommandType::Basic(BasicCommand::Echo(args[0].to_string())),
+        ("GET", 1) => CommandType::Basic(BasicCommand::Get {
+            key: args[0].to_string(),
+        }),
+        ("TYPE", 1) => CommandType::Basic(BasicCommand::Type {
+            key: args[0].to_string(),
+        }),
+        ("ECHO", 1) => CommandType::Basic(BasicCommand::Echo {
+            message: args[0].to_string(),
+        }),
         ("PING", 0) => CommandType::Basic(BasicCommand::Ping),
         _ => return Err(errors::DecodeError::UnknownOrInvalidCommand),
     };

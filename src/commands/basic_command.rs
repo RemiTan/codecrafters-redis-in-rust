@@ -10,10 +10,20 @@ use std::{
 
 pub(crate) enum BasicCommand {
     Ping,
-    Type(String),
-    Echo(String),
-    Set(String, String, Option<u64>),
-    Get(String),
+    Type {
+        key: String,
+    },
+    Echo {
+        message: String,
+    },
+    Set {
+        key: String,
+        value: String,
+        timeout: Option<u64>,
+    },
+    Get {
+        key: String,
+    },
 }
 
 pub(crate) fn execute_basic_command(
@@ -24,12 +34,16 @@ pub(crate) fn execute_basic_command(
     let result = {
         match command {
             BasicCommand::Ping => resp::encode::simple_string("PONG"),
-            BasicCommand::Echo(message) => resp::encode::bulk_string(&message),
-            BasicCommand::Set(key, value, timeout) => {
+            BasicCommand::Echo { message } => resp::encode::bulk_string(&message),
+            BasicCommand::Set {
+                key,
+                value,
+                timeout,
+            } => {
                 state.lock().unwrap().store.set(key, value, timeout)?;
                 resp::encode::simple_string("OK")
             }
-            BasicCommand::Get(key) => {
+            BasicCommand::Get { key } => {
                 let mut store_guard = state.lock().unwrap();
                 match store_guard.store.get(&key)? {
                     Some(s) => resp::encode::bulk_string(&s),
@@ -37,7 +51,7 @@ pub(crate) fn execute_basic_command(
                     None => resp::encode::null_bulk_string(),
                 }
             }
-            BasicCommand::Type(key) => {
+            BasicCommand::Type { key } => {
                 let mut store_guard = state.lock().unwrap();
                 resp::encode::simple_string(store_guard.store.get_value_type(&key))
             }
