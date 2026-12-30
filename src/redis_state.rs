@@ -124,6 +124,21 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn incr(&mut self, key: &str) -> Result<String, CommandExecutionError> {
+        let stored_value = self
+            .hash_map
+            .entry(key.to_string())
+            .or_insert_with(|| StoredValue::new(ValueType::String("0".to_string()), None));
+
+        match &stored_value.value {
+            ValueType::String(s) => {
+                let integer = s.parse::<i64>().unwrap() + 1;
+                Ok(integer.to_string())
+            }
+            _ => Err(CommandExecutionError::WrongType),
+        }
+    }
+
     pub(crate) fn get(&mut self, key: &str) -> Result<Option<String>, CommandExecutionError> {
         let value = match self.hash_map.get(key) {
             Some(value) if value.has_expired() => {

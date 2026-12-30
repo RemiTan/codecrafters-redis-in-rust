@@ -89,6 +89,16 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
     }
 
     let command = match (raw_command.to_uppercase().as_str(), args.len()) {
+        ("PING", 0) => CommandType::Basic(BasicCommand::Ping),
+        ("TYPE", 1) => CommandType::Basic(BasicCommand::Type {
+            key: args[0].to_string(),
+        }),
+        ("ECHO", 1) => CommandType::Basic(BasicCommand::Echo {
+            message: args[0].to_string(),
+        }),
+        ("GET", 1) => CommandType::Basic(BasicCommand::Get {
+            key: args[0].to_string(),
+        }),
         ("SET", 2) => CommandType::Basic(BasicCommand::Set {
             key: args[0].to_string(),
             value: args[1].to_string(),
@@ -111,6 +121,9 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
                 timeout: Some(timeout),
             })
         }
+        ("INCR", 1) => CommandType::Basic(BasicCommand::Incr {
+            key: args[0].to_string(),
+        }),
         ("LLEN", 1) => CommandType::List(ListCommand::Llen {
             key: args[0].to_string(),
         }),
@@ -220,16 +233,6 @@ fn resp_decode(input: String) -> Result<CommandType, errors::DecodeError> {
                 blocking_timeout: Some(timeout),
             })
         }
-        ("GET", 1) => CommandType::Basic(BasicCommand::Get {
-            key: args[0].to_string(),
-        }),
-        ("TYPE", 1) => CommandType::Basic(BasicCommand::Type {
-            key: args[0].to_string(),
-        }),
-        ("ECHO", 1) => CommandType::Basic(BasicCommand::Echo {
-            message: args[0].to_string(),
-        }),
-        ("PING", 0) => CommandType::Basic(BasicCommand::Ping),
         _ => return Err(errors::DecodeError::UnknownOrInvalidCommand),
     };
     Ok(command)
