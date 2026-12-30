@@ -1,4 +1,4 @@
-use crate::errors::CommandExecutionError;
+use crate::{commands::resp::encode::integer, errors::CommandExecutionError};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
@@ -130,9 +130,10 @@ impl Store {
             .entry(key.to_string())
             .or_insert_with(|| StoredValue::new(ValueType::String("0".to_string()), None));
 
-        match &stored_value.value {
+        match &mut stored_value.value {
             ValueType::String(s) => {
                 let integer = s.parse::<i64>().unwrap() + 1;
+                stored_value.value = ValueType::String(integer.to_string());
                 Ok(integer.to_string())
             }
             _ => Err(CommandExecutionError::WrongType),
