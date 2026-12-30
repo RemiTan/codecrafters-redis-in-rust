@@ -435,22 +435,25 @@ fn execute_command(
                 }
             }
 
-            Command::Xread(stream_key_id_pairs, timeout) => {
-                let timeout =
-                    timeout.map(|timeout| Instant::now() + Duration::from_millis(timeout));
+            Command::Xread(stream_key_id_pairs, blocking_timeout) => {
+                let blocking = blocking_timeout.is_some();
+                let timeout = if blocking_timeout.is_some_and(|t| t > 0) {
+                    Some(Instant::now() + Duration::from_millis(blocking_timeout.unwrap()))
+                } else {
+                    None
+                };
 
                 let mut output = format!("*{}\r\n", stream_key_id_pairs.len());
                 for (stream_key, id) in stream_key_id_pairs {
                     loop {
                         let state_guard = state.lock().unwrap();
                         if timeout.is_some_and(|t| Instant::now() >= t) {
-                            println!("timeout loop");
                             break 'block_match resp_encode::null_array();
                         }
                         let stored_value = match state_guard.store.get(&stream_key) {
                             Some(value) => value,
                             None => {
-                                if timeout.is_some() {
+                                if blocking {
                                     continue;
                                 } else {
                                     return Err(CommandExecutionError::MissingKey);
@@ -460,7 +463,7 @@ fn execute_command(
 
                         output += &match &stored_value.value {
                             ValueType::Stream(events)
-                                if timeout.is_some()
+                                if blocking
                                     && events.iter().filter(|event| event.0 > id).count() == 0 =>
                             {
                                 continue;
@@ -717,7 +720,6 @@ fn resp_decode(input: String) -> Result<Command, DecodeError> {
                 .map(|(key, id)| (key.to_string(), id.to_string()))
                 .collect();
 
-            println!("jai cree block");
             Command::Xread(stream_key_id_pairs, Some(timeout))
         }
         ("GET", 1) => Command::Get(args[0].to_string()),
